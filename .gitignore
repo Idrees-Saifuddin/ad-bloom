@@ -17,10 +17,15 @@ backend/.env
 .vscode/
 .idea/
 
-# Next.js
+# Next.js / Frontend build artifacts
 node_modules/
+**/node_modules/
+frontend/node_modules/
 .next/
+**/.next/
+frontend/.next/
 out/
+frontend/out/
 
 # Generated outputs
 backend/static/outputs/*
