@@ -35,13 +35,27 @@ Configuration is documented directly in the sample env files so the team can cop
 
 | File | Setting | Used for |
 | --- | --- | --- |
-| `backend/.env.example` | `GEMINI_API_KEY` | Google Gemini copy/lifestyle generation via `google-genai` |
+| `backend/.env.example` | `GEMINI_API_KEY` | Google Gemini copy/product understanding/image generation via the AI Provider Pool |
+| `backend/.env.example` | `GEMINI_MODEL` | Optional Gemini model override (default `gemini-3.6-flash`) |
+| `backend/.env.example` | `GROQ_API_KEY` / `GROQ_MODEL` | Optional Groq provider for fast text tasks (default `llama-3.1-8b-instant`) |
+| `backend/.env.example` | `OPENROUTER_API_KEY` / `OPENROUTER_MODEL` | Optional OpenRouter provider for alternative models (default `google/gemini-2.5-flash`) |
+| `backend/.env.example` | `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_WORKERS_MODEL` | Optional Cloudflare Workers AI provider (default model `@cf/aiproxy/gemini-2.5-flash`) |
 | `backend/.env.example` | `U2NET_HOME` | Optional local cache path for the pre-downloaded `u2net` model |
 | `backend/.env.example` | `PORT` | Informational; Docker/HF Spaces uses port `7860` |
 | `frontend/.env.example` | `NEXT_PUBLIC_API_URL` | Browser-side backend URL (`http://localhost:7860` locally) |
 
+### AI Provider Pool setup
+AI tasks are routed through a provider pool (`backend/app/ai/`) with automatic fallback. To enable providers, copy `backend/.env.example` to `backend/.env` and fill in at least one API key. Providers without credentials are skipped; the app falls back to local default copy generation when no provider is available.
+
+1. Copy `backend/.env.example` to `backend/.env`.
+2. Set `GEMINI_API_KEY` (required for the default flow). Optionally set `GEMINI_MODEL`, `GROQ_API_KEY`/`GROQ_MODEL`, `OPENROUTER_API_KEY`/`OPENROUTER_MODEL`, or `CLOUDFLARE_API_TOKEN`/`CLOUDFLARE_WORKERS_MODEL` to add more providers.
+3. Run the backend as usual (`uvicorn app.main:app`).
+4. `GET /api/ai/providers` reports configured providers and their current availability.
+
+Image-processing operations (background removal, Pillow composition, drop shadows, pricing, text/logo rendering) stay local and do not consume AI API quota.
+
 Setup notes:
 - Copy `backend/.env.example` to `backend/.env` and add your real API key locally only.
 - Copy `frontend/.env.example` to `frontend/.env.local`; point `NEXT_PUBLIC_API_URL` at the deployed Space when testing remotely.
-- On Hugging Face Spaces, set `GEMINI_API_KEY` under **Settings → Variables and secrets** as a Space Secret.
+- On Hugging Face Spaces, set provider keys (e.g. `GEMINI_API_KEY`) under **Settings → Variables and secrets** as Space Secrets.
 - Never commit `.env`, `.env.local`, API keys, `node_modules/`, `.next/`, or generated images.

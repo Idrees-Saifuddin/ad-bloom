@@ -1,8 +1,6 @@
 import os
 import io
 import uuid
-import json
-import re
 import logging
 from pathlib import Path
 from typing import Dict, Any, List, Optional
@@ -15,6 +13,10 @@ from dotenv import load_dotenv
 
 from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageEnhance
 from rembg import remove, new_session
+
+from .ai.services import generate_ad_copy
+from .ai.config import resolve_providers
+from .ai.pool import get_pool
 
 # Load environment variables
 load_dotenv()
@@ -73,68 +75,19 @@ class JobStatusResponse(BaseModel):
     error: Optional[str] = None
 
 
-# Helper: Gemini AI Copy Generation
+# Helper: AI Copy Generation (routed through the AI Provider Pool)
 def generate_ai_ad_copy(product_name: str, style: str, platform: str, language: str) -> Dict[str, Any]:
-    """
-    Generates structured ad copy using google-genai SDK with Gemini model.
-    """
-    api_key = os.getenv("GEMINI_API_KEY")
-    
-    prompt = f"""
-You are an expert e-commerce copywriter. Create a high-converting social media ad campaign for the product described below:
-- Product Name: {product_name}
-- Aesthetic/Style: {style}
-- Social Media Platform: {platform}
-- Target Language: {language} (If 'bilingual', provide headline/caption in English with a secondary translated tagline).
+    copy_data = generate_ad_copy(product_name, style, platform, language)
+    if copy_data:
+        return {
+            "headline": copy_data.get("headline", f"Discover {product_name}"),
+            "caption": copy_data.get("caption", f"Elevate your experience with {product_name}. Crafted for quality and elegance."),
+            "hashtags": copy_data.get("hashtags", ["#Product", "#ShopNow", "#Trending", "#AdBloom"]),
+            "cta": copy_data.get("cta", "Shop Now"),
+            "badge": copy_data.get("badge", f"{style.upper()} COLLECTION"),
+        }
 
-Return ONLY a valid raw JSON object without markdown formatting, code blocks, or extra text:
-{{
-  "headline": "A short, punchy 3-6 word headline",
-  "caption": "An engaging 2-3 sentence ad caption highlighting benefits and value proposition.",
-  "hashtags": ["#tag1", "#tag2", "#tag3", "#tag4", "#tag5"],
-  "cta": "Call to action button phrase (e.g. Shop Now, Claim Offer, Explore Collection)",
-  "badge": "A short badge text (2-4 words, e.g. PREMIUM QUALITY, LIMITED EDITION, 30% OFF)"
-}}
-"""
-
-    if api_key:
-        try:
-            from google import genai
-            client = genai.Client(api_key=api_key)
-            
-            # Try interaction client API or standard models API
-            response_text = ""
-            if hasattr(client, "interactions") and hasattr(client.interactions, "create"):
-                response = client.interactions.create(
-                    model="gemini-3.6-flash",
-                    input=prompt
-                )
-                response_text = getattr(response, "text", str(response))
-            else:
-                response = client.models.generate_content(
-                    model="gemini-3.6-flash",
-                    contents=prompt
-                )
-                response_text = response.text
-
-            # Clean JSON response
-            cleaned_text = response_text.strip()
-            if cleaned_text.startswith("```"):
-                cleaned_text = re.sub(r"^```(?:json)?\n?", "", cleaned_text)
-                cleaned_text = re.sub(r"\n?```$", "", cleaned_text)
-            
-            parsed_data = json.loads(cleaned_text)
-            return {
-                "headline": parsed_data.get("headline", f"Discover {product_name}"),
-                "caption": parsed_data.get("caption", f"Elevate your experience with {product_name}. Crafted for quality and elegance."),
-                "hashtags": parsed_data.get("hashtags", ["#Product", "#ShopNow", "#Trending", "#AdBloom"]),
-                "cta": parsed_data.get("cta", "Shop Now"),
-                "badge": parsed_data.get("badge", f"{style.upper()} COLLECTION")
-            }
-        except Exception as e:
-            logger.warning(f"Gemini API call warning/fallback: {e}")
-
-    # Fallback default ad copy generator
+    # Fallback default ad copy generator (local, no API call)
     style_badges = {
         "luxury": "EXCLUSIVE EDITION",
         "festive": "FESTIVE SPECIAL",
@@ -142,7 +95,7 @@ Return ONLY a valid raw JSON object without markdown formatting, code blocks, or
         "sale": "LIMITED TIME OFFER",
         "outdoor": "FRESH ARRIVAL"
     }
-    
+
     style_headlines = {
         "luxury": f"Unmatched Elegance: {product_name}",
         "festive": f"Celebrate in Style with {product_name}",
@@ -375,6 +328,24 @@ def run_ad_generation_pipeline(job_id: str, original_path: Path, product_name: s
 @app.get("/health")
 def health_check():
     return {"status": "ok"}
+
+
+@app.get("/api/ai/providers")
+def ai_providers():
+    resolved = resolve_providers()
+    pool = get_pool()
+    return {
+        "providers": [
+            {
+                "name": name,
+                "priority": config.priority,
+                "capabilities": sorted(config.capabilities),
+                "available": config.available,
+            }
+            for name, config in resolved.items()
+        ],
+        "pool": pool.provider_status(),
+    }
 
 
 @app.post("/api/generate", status_code=status.HTTP_202_ACCEPTED, response_model=GenerateResponse)
