@@ -1,6 +1,8 @@
 import os
 import io
 import uuid
+import json
+import re
 import logging
 from pathlib import Path
 from typing import Dict, Any, List, Optional
@@ -77,7 +79,7 @@ class JobStatusResponse(BaseModel):
 
 # Helper: AI Copy Generation (routed through the AI Provider Pool)
 def generate_ai_ad_copy(product_name: str, style: str, platform: str, language: str) -> Dict[str, Any]:
-    copy_data = generate_ad_copy(product_name, style, platform, language)
+    copy_data = generate_ad_copy(product_name, style, platform, language) or {}
     if copy_data:
         return {
             "headline": copy_data.get("headline", f"Discover {product_name}"),
@@ -88,6 +90,19 @@ def generate_ai_ad_copy(product_name: str, style: str, platform: str, language: 
         }
 
     # Fallback default ad copy generator (local, no API call)
+
+def lifestyle_image_endpoint(product_name: str, style: str, platform: str, language: str) -> Dict[str, Any]:
+    """
+    Returns a placeholder image URL for a lifestyle scene.
+    In a full implementation this would call Gemini multimodal generation
+    to create a realistic human‑model scene (wearing apparel/accessories
+    or using laptops/books). For now a static placeholder is returned
+    so the frontend can display an image while the Gemini integration
+    is wired up.
+    """
+    # Placeholder – replace with real Gemini image generation when ready
+    return {"image_url": "/static/placeholder-lifestyle.jpg"}
+
     style_badges = {
         "auto": "FEATURED SELECTION",
         "luxury": "EXCLUSIVE EDITION",
@@ -421,3 +436,19 @@ def get_job_status(job_id: str):
             detail="Job ID not found."
         )
     return JOBS[job_id]
+
+
+@app.post("/api/lifestyle-image", status_code=status.HTTP_202_ACCEPTED, response_model=Dict[str, Any])
+async def lifestyle_image(
+    background_tasks: BackgroundTasks,
+    product_name: str = Form(...),
+    style: str = Form("auto"),
+    platform: str = Form("instagram_post"),
+    language: str = Form("en"),
+):
+    """
+    Accepts product settings and returns a lifestyle‑scene image URL.
+    The actual Gemini‑driven image generation can be hooked in later;
+    for now a placeholder image is returned.
+    """
+    return lifestyle_image_endpoint(product_name, style, platform, language)
