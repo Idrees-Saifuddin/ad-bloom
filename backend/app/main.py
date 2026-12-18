@@ -79,11 +79,17 @@ def generate_ai_ad_copy(product_name: str, style: str, platform: str, language: 
     Generates structured ad copy using google-genai SDK with Gemini model.
     """
     api_key = os.getenv("GEMINI_API_KEY")
+    style_key = style.strip().lower()
+    style_prompt = (
+        "Auto (choose the most fitting aesthetic for this product)"
+        if style_key == "auto"
+        else style
+    )
     
     prompt = f"""
 You are an expert e-commerce copywriter. Create a high-converting social media ad campaign for the product described below:
 - Product Name: {product_name}
-- Aesthetic/Style: {style}
+- Aesthetic/Style: {style_prompt}
 - Social Media Platform: {platform}
 - Target Language: {language} (If 'bilingual', provide headline/caption in English with a secondary translated tagline).
 
@@ -129,13 +135,17 @@ Return ONLY a valid raw JSON object without markdown formatting, code blocks, or
                 "caption": parsed_data.get("caption", f"Elevate your experience with {product_name}. Crafted for quality and elegance."),
                 "hashtags": parsed_data.get("hashtags", ["#Product", "#ShopNow", "#Trending", "#AdBloom"]),
                 "cta": parsed_data.get("cta", "Shop Now"),
-                "badge": parsed_data.get("badge", f"{style.upper()} COLLECTION")
+                "badge": parsed_data.get(
+                    "badge",
+                    "FEATURED SELECTION" if style_key == "auto" else f"{style.upper()} COLLECTION",
+                )
             }
         except Exception as e:
             logger.warning(f"Gemini API call warning/fallback: {e}")
 
     # Fallback default ad copy generator
     style_badges = {
+        "auto": "FEATURED SELECTION",
         "luxury": "EXCLUSIVE EDITION",
         "festive": "FESTIVE SPECIAL",
         "minimal": "ESSENTIAL COLLECTION",
@@ -144,6 +154,7 @@ Return ONLY a valid raw JSON object without markdown formatting, code blocks, or
     }
     
     style_headlines = {
+        "auto": f"Discover {product_name}",
         "luxury": f"Unmatched Elegance: {product_name}",
         "festive": f"Celebrate in Style with {product_name}",
         "minimal": f"Pure Simplicity. {product_name}",
@@ -151,12 +162,14 @@ Return ONLY a valid raw JSON object without markdown formatting, code blocks, or
         "outdoor": f"Explore More with {product_name}"
     }
 
+    style_hashtag = "#Featured" if style_key == "auto" else f"#{style.strip().capitalize()}Style"
+
     return {
-        "headline": style_headlines.get(style.lower(), f"Introducing {product_name}"),
+        "headline": style_headlines.get(style_key, f"Introducing {product_name}"),
         "caption": f"Experience superior quality and design with {product_name}. Perfect for modern lifestyles and crafted to impress.",
-        "hashtags": [f"#{product_name.replace(' ', '')}", f"#{style.capitalize()}Style", "#ShopOnline", "#AdBloom", "#MustHave"],
-        "cta": "Shop Now" if style != "sale" else "Get 30% Off Today",
-        "badge": style_badges.get(style.lower(), "SPECIAL SELECTION")
+        "hashtags": [f"#{product_name.replace(' ', '')}", style_hashtag, "#ShopOnline", "#AdBloom", "#MustHave"],
+        "cta": "Get 30% Off Today" if style_key == "sale" else "Shop Now",
+        "badge": style_badges.get(style_key, "SPECIAL SELECTION")
     }
 
 
@@ -215,7 +228,10 @@ def compose_ad_image(cutout_img: Image.Image, product_name: str, style: str, pla
         }
     }
 
-    theme = palettes.get(style.lower(), palettes["luxury"])
+    theme_key = style.strip().lower()
+    if theme_key == "auto":
+        theme_key = "luxury"
+    theme = palettes.get(theme_key, palettes["luxury"])
 
     # Build Vertical Linear Gradient Canvas
     base = Image.new("RGB", (width, height), theme["bg_top"])
@@ -232,14 +248,14 @@ def compose_ad_image(cutout_img: Image.Image, product_name: str, style: str, pla
     accent_draw = ImageDraw.Draw(accent_layer)
     accent_color = theme["accent"] + (35,) # 35 opacity
 
-    if style in ["luxury", "minimal"]:
+    if theme_key in ["luxury", "minimal"]:
         # Frame border
         accent_draw.rectangle([40, 40, width - 40, height - 40], outline=accent_color, width=4)
-    elif style == "festive":
+    elif theme_key == "festive":
         # Decorative corners
         accent_draw.ellipse([-100, -100, 300, 300], fill=accent_color)
         accent_draw.ellipse([width - 300, height - 300, width + 100, height + 100], fill=accent_color)
-    elif style == "sale":
+    elif theme_key == "sale":
         # Diagonal banner highlight
         accent_draw.polygon([(0, 0), (width, height // 3), (width, height // 3 + 150), (0, 150)], fill=accent_color)
 
@@ -382,7 +398,7 @@ async def generate_ad(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     product_name: str = Form(...),
-    style: str = Form("luxury"),
+    style: str = Form("auto"),
     platform: str = Form("instagram_post"),
     language: str = Form("en")
 ):
