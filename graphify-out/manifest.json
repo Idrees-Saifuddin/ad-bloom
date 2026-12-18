@@ -1,0 +1,146 @@
+{
+  "backend/app/__init__.py": {
+    "mtime": 1797608296.6332653,
+    "seen": 1797611018.6859608,
+    "ast_hash": "07c336e43c3caa92355452fe4d68c2eb",
+    "semantic_hash": ""
+  },
+  "backend/app/ai/__init__.py": {
+    "mtime": 1797610851.8262856,
+    "seen": 1797611018.6859653,
+    "ast_hash": "640711bb8b6484608e839fe1d7391547",
+    "semantic_hash": ""
+  },
+  "backend/app/ai/config.py": {
+    "mtime": 1797610756.970343,
+    "seen": 1797611018.685968,
+    "ast_hash": "dffbfc9151f413b9f24a071df359a0d4",
+    "semantic_hash": ""
+  },
+  "backend/app/ai/pool.py": {
+    "mtime": 1797610830.812561,
+    "seen": 1797611018.6859698,
+    "ast_hash": "713c5657940651cde1d3a2bd55e1ce52",
+    "semantic_hash": ""
+  },
+  "backend/app/ai/providers.py": {
+    "mtime": 1797610974.3143206,
+    "seen": 1797611018.6859717,
+    "ast_hash": "d7543116dd5384ca09a29b7caf60a9ca",
+    "semantic_hash": ""
+  },
+  "backend/app/ai/services.py": {
+    "mtime": 1797610997.4609134,
+    "seen": 1797611018.685973,
+    "ast_hash": "a9ad0e678900cf2ea9b0a633f7e0402f",
+    "semantic_hash": ""
+  },
+  "backend/app/ai/tracker.py": {
+    "mtime": 1797610775.0383508,
+    "seen": 1797611018.6859746,
+    "ast_hash": "b0749852b48705db0e2207f77f65c33d",
+    "semantic_hash": ""
+  },
+  "backend/app/cutout.py": {
+    "mtime": 1797608296.633551,
+    "seen": 1797611018.685976,
+    "ast_hash": "3f9804227ad310ef62e7fc97c94e1feb",
+    "semantic_hash": ""
+  },
+  "backend/app/main.py": {
+    "mtime": 1797610883.416333,
+    "seen": 1797611018.6859777,
+    "ast_hash": "3f1dd96ce893615374a180c64e0611a9",
+    "semantic_hash": ""
+  },
+  "backend/app/preprocess.py": {
+    "mtime": 1797608296.633551,
+    "seen": 1797611018.6859791,
+    "ast_hash": "b00a50e4c74d9de29580eb1065589fd8",
+    "semantic_hash": ""
+  },
+  "backend/tests/test_ai_pool.py": {
+    "mtime": 1797610990.0503368,
+    "seen": 1797611018.6859803,
+    "ast_hash": "c3b24934cb56030e16d56cf79457f02f",
+    "semantic_hash": ""
+  },
+  "frontend/next-env.d.ts": {
+    "mtime": 1797610016.5852966,
+    "seen": 1797611018.6859822,
+    "ast_hash": "ba64ff7d54714a8f64db89b1003207d8",
+    "semantic_hash": ""
+  },
+  "frontend/next.config.ts": {
+    "mtime": 1797610016.5852966,
+    "seen": 1797611018.6859837,
+    "ast_hash": "2b23979123b42cb8a8f4ba2234f257ff",
+    "semantic_hash": ""
+  },
+  "frontend/package.json": {
+    "mtime": 1797610016.5852966,
+    "seen": 1797611018.6859853,
+    "ast_hash": "4b935bfb7686ccae9f5c1419c155ba25",
+    "semantic_hash": ""
+  },
+  "frontend/postcss.config.mjs": {
+    "mtime": 1797610016.5852966,
+    "seen": 1797611018.6859865,
+    "ast_hash": "d3fd1d29b05a09ff76b595a70e1e7d50",
+    "semantic_hash": ""
+  },
+  "frontend/src/app/layout.tsx": {
+    "mtime": 1797610016.5861936,
+    "seen": 1797611018.6859882,
+    "ast_hash": "fd2a4eea46ea764684b9e00b2dc61c31",
+    "semantic_hash": ""
+  },
+  "frontend/src/app/page.tsx": {
+    "mtime": 1797610016.5861936,
+    "seen": 1797611018.6859899,
+    "ast_hash": "ccca17af5f9e9115c88c82be625a5422",
+    "semantic_hash": ""
+  },
+  "frontend/tailwind.config.ts": {
+    "mtime": 1797610016.5861936,
+    "seen": 1797611018.6859918,
+    "ast_hash": "c4cfbcf7064601a9c4aabab3e4f11920",
+    "semantic_hash": ""
+  },
+  "frontend/tsconfig.json": {
+    "mtime": 1797610016.5861936,
+    "seen": 1797611018.6859932,
+    "ast_hash": "51cb58f619b9c838b6d81d4da011e0ef",
+    "semantic_hash": ""
+  },
+  "CONTEXT.md": {
+    "mtime": 1797610016.581394,
+    "seen": 1797611018.6859944,
+    "ast_hash": "21e08da7aadea156af473fd89aa3a484",
+    "semantic_hash": ""
+  },
+  "README.md": {
+    "mtime": 1797610016.581394,
+    "seen": 1797611018.6859963,
+    "ast_hash": "45ba9e7f7099908365088fd31e8d01ba",
+    "semantic_hash": ""
+  },
+  "backend/requirements.txt": {
+    "mtime": 1797610890.5023353,
+    "seen": 1797611018.6859977,
+    "ast_hash": "709b3dbdd1250967b8759233482b18f6",
+    "semantic_hash": ""
+  },
+  "frontend/package-lock.json": {
+    "mtime": 1797610524.3942246,
+    "seen": 1797611018.686,
+    "ast_hash": "45191ba930dd0e06b5ddf84dfb8fdc03",
+    "semantic_hash": ""
+  },
+  "package-lock.json": {
+    "mtime": 1797608516.0313015,
+    "seen": 1797611018.6860013,
+    "ast_hash": "207092a211dd5c388c27886a333cde40",
+    "semantic_hash": ""
+  }
+}

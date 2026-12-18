@@ -101,3 +101,17 @@ Returns the current status and output payload for a given job.
         ├── __init__.py
         └── main.py
 ```
+
+---
+
+## AI Provider Pool
+
+AI tasks are routed through a provider pool (`backend/app/ai/`) instead of calling a single provider directly. Image-processing operations (rembg background removal, Pillow composition, drop shadows, pricing, text/logo rendering, resizing) remain local and do not consume AI API quota.
+
+- `app/ai/config.py` — task registry (product understanding, marketing content, bilingual content, SEO generation, creative recommendations, lifestyle image generation) and provider specs (Gemini, Groq, OpenRouter, Cloudflare Workers AI) resolved from environment variables.
+- `app/ai/providers.py` — provider adapters (REST-based) with capability, availability, and rate-limit handling.
+- `app/ai/pool.py` — priority-ordered provider selection, task capability matching, automatic fallback on unavailability/rate limits, cooldown enforcement, and result caching.
+- `app/ai/tracker.py` — usage tracking (requests, failures, rate limits, tokens, duration, estimated cost), cooldowns, and a result cache.
+- `app/ai/services.py` — task entry points (ad copy, product analysis, lifestyle image generation).
+
+See `backend/.env.example` for provider credentials and model overrides (`GEMINI_API_KEY`/`GEMINI_MODEL`, `GROQ_API_KEY`/`GROQ_MODEL`, `OPENROUTER_API_KEY`/`OPENROUTER_MODEL`, `CLOUDFLARE_API_TOKEN`/`CLOUDFLARE_WORKERS_MODEL`). A `GET /api/ai/providers` endpoint reports configured and available providers.
