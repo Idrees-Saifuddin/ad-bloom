@@ -1,10 +1,19 @@
 "use client";
 
+import Image from "next/image";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:7860";
 
-type StyleKey = "luxury" | "festive" | "minimal" | "sale" | "outdoor";
+const MAX_IMAGES = 4;
+const MAX_FILE_MB = 10;
+const MAX_FILE_BYTES = MAX_FILE_MB * 1024 * 1024;
+const IMAGE_LABELS = ["Front", "Side", "Back", "Detail"];
+
+const focusRing =
+  "outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900";
+
+type StyleKey = "auto" | "luxury" | "festive" | "minimal" | "sale" | "outdoor";
 type PlatformKey = "instagram_post" | "instagram_story" | "facebook_ad" | "daraz_listing";
 type LanguageKey = "en" | "ur" | "bilingual";
 type JobStatus = "processing" | "done" | "error";
@@ -35,12 +44,39 @@ type JobResponse = {
   error?: string | null;
 };
 
-const STYLES: { key: StyleKey; label: string; gradient: string; dot: string }[] = [
-  { key: "luxury", label: "Luxury", gradient: "from-amber-300/20 to-slate-900", dot: "bg-amber-300" },
-  { key: "festive", label: "Festive", gradient: "from-emerald-300/20 to-red-950", dot: "bg-emerald-300" },
-  { key: "minimal", label: "Minimal", gradient: "from-stone-100/25 to-stone-500/20", dot: "bg-stone-200" },
-  { key: "sale", label: "Sale", gradient: "from-red-400/25 to-amber-300/20", dot: "bg-red-400" },
-  { key: "outdoor", label: "Outdoor", gradient: "from-sky-300/20 to-emerald-500/20", dot: "bg-sky-300" },
+type SavedDraft = {
+  version: 1;
+  productName?: string;
+  rawDescription?: string;
+  currency?: string;
+  originalPrice?: string;
+  discountedPrice?: string;
+  isInteractive?: boolean;
+  style?: string;
+  platform?: string;
+  language?: string;
+  headline?: string;
+  caption?: string;
+  professionalDescription?: string;
+  jobId?: string | null;
+  result?: JobResponse | null;
+};
+
+const DRAFT_KEY = "adbloom.draft.v1";
+const CURRENCIES = ["PKR", "USD", "AED"];
+
+const STYLES: { key: StyleKey; label: string; hint: string; dot: string }[] = [
+  {
+    key: "auto",
+    label: "Auto",
+    hint: "Smart default — picks the most fitting look for your product.",
+    dot: "bg-gradient-to-br from-violet-400 via-pink-400 to-amber-300",
+  },
+  { key: "luxury", label: "Luxury", hint: "Dark, gold-accented and premium.", dot: "bg-amber-300" },
+  { key: "festive", label: "Festive", hint: "Warm reds, gold sparkle and celebration energy.", dot: "bg-emerald-300" },
+  { key: "minimal", label: "Minimal", hint: "Clean neutrals and calm, airy framing.", dot: "bg-stone-200" },
+  { key: "sale", label: "Sale", hint: "Bold red and yellow with offer-driven punch.", dot: "bg-red-400" },
+  { key: "outdoor", label: "Outdoor", hint: "Fresh greens and natural, open-air light.", dot: "bg-sky-300" },
 ];
 
 const PLATFORMS: { key: PlatformKey; label: string }[] = [
@@ -67,6 +103,8 @@ const PROGRESS_STEPS = [
 const inputClass =
   "w-full rounded-xl border border-slate-700/80 bg-slate-950/60 px-3.5 py-2.5 text-sm text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-emerald-400/70 focus:ring-2 focus:ring-emerald-400/15";
 const labelClass = "mb-1.5 block text-[11px] font-semibold uppercase tracking-[.14em] text-slate-400";
+const panelClass = "rounded-2xl border border-slate-800/80 bg-slate-900/55 backdrop-blur";
+const subPanelClass = "rounded-xl border border-slate-800 bg-slate-950/50 p-4";
 
 function IconSpark({ className = "h-5 w-5" }: { className?: string }) {
   return (
@@ -82,6 +120,14 @@ function IconUpload({ className = "h-5 w-5" }: { className?: string }) {
     <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
       <path d="M12 16V4m0 0L8 8m4-4 4 4" strokeLinecap="round" strokeLinejoin="round" />
       <path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function IconPlus({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className={className} aria-hidden="true">
+      <path d="M12 5v14M5 12h14" />
     </svg>
   );
 }
@@ -124,6 +170,24 @@ function IconCheck({ className = "h-4 w-4" }: { className?: string }) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
       <path d="m5 12 4 4 10-10" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function IconRefresh({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
+      <path d="M20 11a8 8 0 1 0-2.3 6.3" strokeLinecap="round" />
+      <path d="M20 4v7h-7" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function IconExternal({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
+      <path d="M14 4h6v6M20 4l-8 8" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4" strokeLinecap="round" />
     </svg>
   );
 }
@@ -263,7 +327,6 @@ function createDemoWatchFile(): Promise<File> {
 }
 
 export default function Home() {
-  const [health, setHealth] = useState<"checking" | "ready" | "offline">("checking");
   const [productImages, setProductImages] = useState<PickedImage[]>([]);
   const [referenceImages, setReferenceImages] = useState<PickedImage[]>([]);
   const [draggingProduct, setDraggingProduct] = useState(false);
@@ -274,7 +337,7 @@ export default function Home() {
   const [originalPrice, setOriginalPrice] = useState("");
   const [discountedPrice, setDiscountedPrice] = useState("");
   const [isInteractive, setIsInteractive] = useState(false);
-  const [style, setStyle] = useState<StyleKey>("luxury");
+  const [style, setStyle] = useState<StyleKey>("auto");
   const [platform, setPlatform] = useState<PlatformKey>("instagram_post");
   const [language, setLanguage] = useState<LanguageKey>("en");
   const [busy, setBusy] = useState(false);
@@ -288,19 +351,31 @@ export default function Home() {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [compareValue, setCompareValue] = useState(50);
   const [isDownloading, setIsDownloading] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<{ images?: string; productName?: string }>({});
+  const [uploadNotice, setUploadNotice] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [navStep, setNavStep] = useState(0);
+  const [draftReady, setDraftReady] = useState(false);
+  const [draftRestored, setDraftRestored] = useState(false);
+  const [draftSaved, setDraftSaved] = useState(false);
+  const [mobileTyping, setMobileTyping] = useState(false);
 
   const productInputRef = useRef<HTMLInputElement>(null);
   const referenceInputRef = useRef<HTMLInputElement>(null);
+  const replaceInputRef = useRef<HTMLInputElement>(null);
+  const replaceIdRef = useRef<string | null>(null);
+  const productUploadButtonRef = useRef<HTMLButtonElement>(null);
+  const productNameRef = useRef<HTMLInputElement>(null);
+  const productSectionRef = useRef<HTMLDivElement>(null);
+  const detailsSectionRef = useRef<HTMLDivElement>(null);
+  const pricingSectionRef = useRef<HTMLDivElement>(null);
+  const resultSectionRef = useRef<HTMLElement>(null);
+  const controlsScrollRef = useRef<HTMLDivElement>(null);
   const urlsRef = useRef<Set<string>>(new Set());
   const runTokenRef = useRef(0);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    fetch(`${API_URL}/health`, { signal: controller.signal, cache: "no-store" })
-      .then((response) => setHealth(response.ok ? "ready" : "offline"))
-      .catch(() => setHealth("offline"));
-    return () => controller.abort();
-  }, []);
+  const productDragDepth = useRef(0);
+  const referenceDragDepth = useRef(0);
+  const skipDraftSaveRef = useRef(true);
 
   useEffect(() => {
     const urls = urlsRef.current;
@@ -308,6 +383,155 @@ export default function Home() {
       runTokenRef.current += 1;
       urls.forEach((url) => URL.revokeObjectURL(url));
     };
+  }, []);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(DRAFT_KEY);
+      if (raw) {
+        const draft = JSON.parse(raw) as SavedDraft;
+        if (draft.version !== 1) throw new Error("Unsupported draft version");
+        if (typeof draft.productName === "string") setProductName(draft.productName);
+        if (typeof draft.rawDescription === "string") setRawDescription(draft.rawDescription);
+        if (typeof draft.originalPrice === "string") setOriginalPrice(draft.originalPrice);
+        if (typeof draft.discountedPrice === "string") setDiscountedPrice(draft.discountedPrice);
+        if (typeof draft.isInteractive === "boolean") setIsInteractive(draft.isInteractive);
+        if (typeof draft.currency === "string" && CURRENCIES.includes(draft.currency)) setCurrency(draft.currency);
+        if (STYLES.some((item) => item.key === draft.style)) setStyle(draft.style as StyleKey);
+        if (PLATFORMS.some((item) => item.key === draft.platform)) setPlatform(draft.platform as PlatformKey);
+        if (LANGUAGES.some((item) => item.key === draft.language)) setLanguage(draft.language as LanguageKey);
+        if (typeof draft.jobId === "string") setJobId(draft.jobId);
+
+        const savedResult =
+          draft.result &&
+          typeof draft.result === "object" &&
+          typeof draft.result.ad_url === "string" &&
+          draft.result.ad_url.length > 0
+            ? draft.result
+            : null;
+        if (savedResult) {
+          setResult(savedResult);
+          setHeadline(typeof draft.headline === "string" ? draft.headline : savedResult.headline ?? "");
+          setCaption(typeof draft.caption === "string" ? draft.caption : savedResult.caption ?? "");
+          setProfessionalDescription(
+            typeof draft.professionalDescription === "string"
+              ? draft.professionalDescription
+              : savedResult.professional_description ?? "",
+          );
+        } else {
+          if (typeof draft.headline === "string") setHeadline(draft.headline);
+          if (typeof draft.caption === "string") setCaption(draft.caption);
+          if (typeof draft.professionalDescription === "string") setProfessionalDescription(draft.professionalDescription);
+        }
+
+        setDraftRestored(true);
+        window.setTimeout(() => setDraftRestored(false), 3200);
+      }
+    } catch {
+      // Ignore unreadable or outdated drafts.
+    } finally {
+      setDraftReady(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!draftReady) return;
+    if (skipDraftSaveRef.current) {
+      skipDraftSaveRef.current = false;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      try {
+        const draft: SavedDraft = {
+          version: 1,
+          productName,
+          rawDescription,
+          currency,
+          originalPrice,
+          discountedPrice,
+          isInteractive,
+          style,
+          platform,
+          language,
+          headline,
+          caption,
+          professionalDescription,
+          jobId,
+          result,
+        };
+        window.localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+        setDraftSaved(true);
+      } catch {
+        // Storage may be unavailable or full — keep the app usable.
+      }
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [
+    draftReady,
+    productName,
+    rawDescription,
+    currency,
+    originalPrice,
+    discountedPrice,
+    isInteractive,
+    style,
+    platform,
+    language,
+    headline,
+    caption,
+    professionalDescription,
+    jobId,
+    result,
+  ]);
+
+  useEffect(() => {
+    const isTextEntry = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLElement)) return false;
+      if (target.isContentEditable) return true;
+      if (target.tagName === "TEXTAREA") return true;
+      if (target.tagName === "INPUT") {
+        const type = (target as HTMLInputElement).type;
+        return !["checkbox", "radio", "file", "range", "button", "submit", "reset", "color", "hidden"].includes(type);
+      }
+      return false;
+    };
+    const isMobile = () => window.matchMedia("(max-width: 1023px)").matches;
+    const handleFocusIn = (event: FocusEvent) => {
+      if (isMobile() && isTextEntry(event.target)) setMobileTyping(true);
+    };
+    const handleFocusOut = () => {
+      window.setTimeout(() => setMobileTyping(isMobile() && isTextEntry(document.activeElement)), 0);
+    };
+    document.addEventListener("focusin", handleFocusIn);
+    document.addEventListener("focusout", handleFocusOut);
+    return () => {
+      document.removeEventListener("focusin", handleFocusIn);
+      document.removeEventListener("focusout", handleFocusOut);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!("IntersectionObserver" in window)) return;
+    const desktop = window.matchMedia("(min-width: 1024px)").matches;
+    const root = desktop ? controlsScrollRef.current : null;
+    const targets =
+      desktop && root
+        ? [productSectionRef.current, detailsSectionRef.current, pricingSectionRef.current]
+        : [productSectionRef.current, detailsSectionRef.current, pricingSectionRef.current, resultSectionRef.current];
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (!entry.isIntersecting) return;
+          const index = targets.indexOf(entry.target as (typeof targets)[number]);
+          if (index >= 0) setNavStep(index);
+        });
+      },
+      { root, rootMargin: "-10% 0px -70% 0px", threshold: 0 },
+    );
+    targets.forEach((target) => {
+      if (target) observer.observe(target);
+    });
+    return () => observer.disconnect();
   }, []);
 
   const registerUrl = useCallback((url: string) => {
@@ -319,51 +543,104 @@ export default function Home() {
     urlsRef.current.delete(url);
   }, []);
 
-  const makePickedImages = useCallback(
-    (files: File[], currentCount: number, prefix: string): PickedImage[] => {
-      const labels = ["Front", "Side", "Back", "Detail"];
-      return files.slice(0, 4 - currentCount).map((file, index) => {
+  const pickFiles = useCallback(
+    (files: File[], currentCount: number, prefix: string): { picked: PickedImage[]; notices: string[] } => {
+      const picked: PickedImage[] = [];
+      const notices = new Set<string>();
+      const remaining = Math.max(0, MAX_IMAGES - currentCount);
+
+      for (const file of files) {
+        if (!file.type.startsWith("image/")) {
+          notices.add("Only image files are supported.");
+          continue;
+        }
+        if (file.size > MAX_FILE_BYTES) {
+          notices.add(`Each image must be ${MAX_FILE_MB}MB or smaller.`);
+          continue;
+        }
+        if (picked.length >= remaining) {
+          notices.add(`Up to ${MAX_IMAGES} images can be added.`);
+          continue;
+        }
         const url = URL.createObjectURL(file);
         registerUrl(url);
-        return {
-          id: `${prefix}-${Date.now()}-${index}-${Math.random().toString(16).slice(2)}`,
+        const position = currentCount + picked.length;
+        picked.push({
+          id: `${prefix}-${Date.now()}-${picked.length}-${Math.random().toString(16).slice(2)}`,
           file,
           url,
-          label: labels[currentCount + index] ?? `Angle ${currentCount + index + 1}`,
-        };
-      });
+          label: IMAGE_LABELS[position] ?? `Angle ${position + 1}`,
+        });
+      }
+
+      return { picked, notices: Array.from(notices) };
     },
     [registerUrl],
   );
 
   const addProductFiles = useCallback(
     (files: File[]) => {
-      const images = files.filter((file) => file.type.startsWith("image/"));
-      if (!images.length) return;
-      setProductImages((previous) => [...previous, ...makePickedImages(images, previous.length, "product")]);
+      if (!files.length) return;
+      const { picked, notices } = pickFiles(files, productImages.length, "product");
+      if (picked.length) {
+        setProductImages((previous) => [...previous, ...picked]);
+        setFieldErrors((previous) => ({ ...previous, images: undefined }));
+      }
+      setUploadNotice(notices.length ? notices.join(" ") : null);
       setError(null);
     },
-    [makePickedImages],
+    [pickFiles, productImages.length],
   );
 
   const addReferenceFiles = useCallback(
     (files: File[]) => {
-      const images = files.filter((file) => file.type.startsWith("image/"));
-      if (!images.length) return;
-      setReferenceImages((previous) => [...previous, ...makePickedImages(images, previous.length, "reference")]);
+      if (!files.length) return;
+      const { picked, notices } = pickFiles(files, referenceImages.length, "reference");
+      if (picked.length) {
+        setReferenceImages((previous) => [...previous, ...picked]);
+      }
+      setUploadNotice(notices.length ? notices.join(" ") : null);
       setError(null);
     },
-    [makePickedImages],
+    [pickFiles, referenceImages.length],
   );
+
+  const replaceProductImage = (files: FileList | null) => {
+    const file = files?.[0];
+    const targetId = replaceIdRef.current;
+    replaceIdRef.current = null;
+    if (!file || !targetId) return;
+    if (!file.type.startsWith("image/")) {
+      setUploadNotice("Only image files are supported.");
+      return;
+    }
+    if (file.size > MAX_FILE_BYTES) {
+      setUploadNotice(`Each image must be ${MAX_FILE_MB}MB or smaller.`);
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    registerUrl(url);
+    setProductImages((previous) =>
+      previous.map((item) => {
+        if (item.id !== targetId) return item;
+        releaseUrl(item.url);
+        return { ...item, file, url };
+      }),
+    );
+    setUploadNotice(null);
+    setFieldErrors((previous) => ({ ...previous, images: undefined }));
+  };
 
   const removeProductImage = (id: string) => {
     setProductImages((previous) => {
       const target = previous.find((item) => item.id === id);
       if (target) releaseUrl(target.url);
-      return previous.filter((item) => item.id !== id).map((item, index) => ({
-        ...item,
-        label: ["Front", "Side", "Back", "Detail"][index] ?? `Angle ${index + 1}`,
-      }));
+      return previous
+        .filter((item) => item.id !== id)
+        .map((item, index) => ({
+          ...item,
+          label: IMAGE_LABELS[index] ?? `Angle ${index + 1}`,
+        }));
     });
   };
 
@@ -374,35 +651,6 @@ export default function Home() {
       return previous.filter((item) => item.id !== id);
     });
   };
-
-  const loadDemo = useCallback(async () => {
-    try {
-      setError(null);
-      const file = await createDemoWatchFile();
-      const url = URL.createObjectURL(file);
-      registerUrl(url);
-      productImages.forEach((item) => releaseUrl(item.url));
-      setProductImages([
-        {
-          id: `demo-${Date.now()}`,
-          file,
-          url,
-          label: "Front",
-        },
-      ]);
-      setProductName("Chrono Edge Luxury Watch");
-      setRawDescription(
-        "Stainless steel waterproof analog watch with 1-year machine warranty and leather strap",
-      );
-      setOriginalPrice("8500");
-      setDiscountedPrice("5999");
-      setCurrency("PKR");
-      setStyle("luxury");
-      setCompareValue(50);
-    } catch (demoError) {
-      setError(demoError instanceof Error ? demoError.message : "Could not create the demo image");
-    }
-  }, [productImages, registerUrl, releaseUrl]);
 
   const discountPercent = useMemo(() => {
     const original = Number(originalPrice);
@@ -419,13 +667,63 @@ export default function Home() {
     return `${currency} ${discounted.toLocaleString()}`;
   }, [currency, discountedPrice]);
 
+  const priceErrors = useMemo(() => {
+    const errors: { original?: string; discounted?: string; compare?: string } = {};
+    const originalText = originalPrice.trim();
+    const discountedText = discountedPrice.trim();
+    const original = originalText === "" ? null : Number(originalText);
+    const discounted = discountedText === "" ? null : Number(discountedText);
+
+    if (original !== null && (!Number.isFinite(original) || original < 0)) {
+      errors.original = "Enter a valid amount that is zero or greater.";
+    }
+    if (discounted !== null && (!Number.isFinite(discounted) || discounted < 0)) {
+      errors.discounted = "Enter a valid amount that is zero or greater.";
+    }
+    if (
+      !errors.original &&
+      !errors.discounted &&
+      original !== null &&
+      discounted !== null &&
+      discounted >= original &&
+      (original > 0 || discounted > 0)
+    ) {
+      errors.compare = "Discounted price should be lower than the original price.";
+    }
+    return errors;
+  }, [originalPrice, discountedPrice]);
+
+  const priceErrorText = priceErrors.original || priceErrors.discounted || priceErrors.compare || null;
+
   const beforeUrl = productImages[0]?.url ?? null;
   const afterUrl = result?.ad_url ? absoluteUrl(result.ad_url) : null;
-  const displayHeadline = headline || result?.headline || "";
-  const displayCaption = caption || result?.caption || "";
-  const displayDescription = professionalDescription || result?.professional_description || "";
+  const displayHeadline = headline;
+  const displayCaption = caption;
+  const displayDescription = professionalDescription;
   const displayHashtags = result?.hashtags ?? [];
   const displayKeywords = result?.seo_keywords ?? [];
+
+  const hasCopyEdits =
+    Boolean(result) &&
+    (headline !== (result?.headline ?? "") ||
+      caption !== (result?.caption ?? "") ||
+      professionalDescription !== (result?.professional_description ?? ""));
+
+  const hasImages = productImages.length > 0;
+  const hasName = productName.trim().length > 0;
+  const steps = [
+    { label: "Photos", done: hasImages },
+    { label: "Details", done: hasName },
+    { label: "Offer & style", done: hasImages && hasName },
+    { label: "Generate", done: Boolean(result) && !busy },
+  ];
+  const readiness = busy
+    ? "Generating your ad…"
+    : !hasImages
+      ? "Next: add a product photo"
+      : !hasName
+        ? "Next: enter a product name"
+        : "Ready to generate";
 
   const comparisonStyle = useMemo<CSSProperties>(() => {
     if (platform === "instagram_story") {
@@ -450,26 +748,80 @@ export default function Home() {
     window.setTimeout(() => setCopiedKey((current) => (current === key ? null : current)), 1600);
   };
 
+  const scrollToResult = () => {
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    resultSectionRef.current?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+  };
+
+  const scrollToField = (target: HTMLElement | null, focusTarget?: HTMLElement | null) => {
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    window.requestAnimationFrame(() => {
+      target?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "center" });
+      focusTarget?.focus({ preventScroll: true });
+    });
+  };
+
+  const scrollToStep = (index: number) => {
+    setNavStep(index);
+    const targets = [
+      productSectionRef.current,
+      detailsSectionRef.current,
+      pricingSectionRef.current,
+      resultSectionRef.current,
+    ];
+    const target = targets[index];
+    if (!target) return;
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    target.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+  };
+
+  const resetCopyEdits = () => {
+    if (!result) return;
+    setHeadline(result.headline ?? "");
+    setCaption(result.caption ?? "");
+    setProfessionalDescription(result.professional_description ?? "");
+  };
+
+  const cancelGeneration = () => {
+    runTokenRef.current += 1;
+    setBusy(false);
+    setJobId(null);
+    setStepIndex(0);
+    setError(null);
+    setStatusNotice("Stopped waiting for this preview. Your settings are unchanged.");
+  };
+
   const handleGenerate = async () => {
-    if (!productImages.length) {
-      setError("Add at least one product photo before generating.");
+    const nextErrors: { images?: string; productName?: string } = {};
+    if (!productImages.length) nextErrors.images = "Add at least one product photo before generating.";
+    if (!productName.trim()) nextErrors.productName = "Enter a product name before generating.";
+    if (nextErrors.images || nextErrors.productName) {
+      setFieldErrors(nextErrors);
+      setError(null);
+      if (nextErrors.images) {
+        scrollToField(productSectionRef.current, productUploadButtonRef.current);
+      } else {
+        scrollToField(productNameRef.current, productNameRef.current);
+      }
       return;
     }
-    if (!productName.trim()) {
-      setError("Enter a product name before generating.");
+    if (priceErrorText) {
+      setFieldErrors({});
+      setError(priceErrorText);
+      const invalidPrice = document.getElementById(priceErrors.original ? "original-price" : "discounted-price");
+      scrollToField(invalidPrice ?? pricingSectionRef.current, invalidPrice);
       return;
     }
+
+    setFieldErrors({});
+    setUploadNotice(null);
+    setStatusNotice(null);
 
     const token = ++runTokenRef.current;
     setBusy(true);
     setError(null);
-    setResult(null);
-    setHeadline("");
-    setCaption("");
-    setProfessionalDescription("");
     setJobId(null);
     setStepIndex(0);
-    setCompareValue(50);
 
     const formData = new FormData();
     productImages.forEach((item, index) => {
@@ -514,6 +866,7 @@ export default function Home() {
           setHeadline(job.headline ?? "");
           setCaption(job.caption ?? "");
           setProfessionalDescription(job.professional_description ?? "");
+          setCompareValue(50);
           break;
         }
         if (job.status === "error") {
@@ -552,103 +905,207 @@ export default function Home() {
 
   const shareOnWhatsApp = () => {
     const original = Number(originalPrice);
-    const discounted = Number(discountedPrice);
+    const discountedText = discountedPrice || (result?.discounted_price ?? "");
+    const discounted = Number(discountedText);
     const priceText =
       Number.isFinite(original) && Number.isFinite(discounted) && original > discounted
         ? `${currency} ${discounted.toLocaleString()} (was ${currency} ${original.toLocaleString()})`
-        : priceLabel;
+        : discountedText
+          ? `${currency} ${discounted.toLocaleString()}`
+          : priceLabel;
     const text = `*${displayHeadline || productName}*\n\n${displayCaption}\n\nPrice: ${priceText}\n${displayHashtags.join(" ")}`;
     window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener,noreferrer");
   };
 
   return (
-    <main className="min-h-screen px-4 py-6 sm:px-6 lg:px-8">
-      <div className="mx-auto max-w-[1600px]">
-        <header className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-800/80 bg-slate-900/60 px-5 py-4 backdrop-blur">
-          <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-300 to-emerald-600 text-slate-950 shadow-glow">
-              <IconSpark />
-            </div>
-            <div>
-              <h1 className="text-xl font-semibold tracking-tight text-white sm:text-2xl">Ad Bloom</h1>
-              <p className="text-xs text-slate-400">Product photo → scroll-stopping ad</p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <span className="hidden text-xs text-slate-500 sm:inline">FastAPI · Gemini · rembg</span>
-            <button
-              type="button"
-              onClick={() => {
-                setHealth("checking");
-                fetch(`${API_URL}/health`, { cache: "no-store" })
-                  .then((response) => setHealth(response.ok ? "ready" : "offline"))
-                  .catch(() => setHealth("offline"));
-              }}
-              className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
-                health === "ready"
-                  ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-300"
-                  : health === "offline"
-                    ? "border-amber-400/30 bg-amber-400/10 text-amber-300"
-                    : "border-slate-700 bg-slate-800/60 text-slate-300"
-              }`}
-            >
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  health === "ready" ? "bg-emerald-400" : health === "offline" ? "bg-amber-400" : "animate-pulseSoft bg-slate-400"
-                }`}
-              />
-              {health === "ready" ? "API Ready" : health === "offline" ? "Backend Offline" : "Checking…"}
-            </button>
-          </div>
+    <main className="min-h-screen px-4 py-6 pb-28 sm:px-6 lg:h-dvh lg:overflow-hidden lg:px-8 lg:pb-6">
+      <div className="mx-auto max-w-[1600px] lg:flex lg:h-full lg:flex-col">
+        <header className="mb-5 flex h-12 shrink-0 items-center gap-3 rounded-2xl border border-slate-800/80 bg-slate-900/60 px-4 backdrop-blur sm:h-14 sm:gap-4 sm:px-5">
+          <h1 className="relative z-10 flex shrink-0 items-center">
+            <Image
+              src="/brand/logo-lockup.webp"
+              alt="Ad Bloom — Create • Enhance • Grow"
+              width={474}
+              height={164}
+              priority
+              className="h-12 w-auto -translate-y-1.5 sm:h-16 sm:-translate-y-2"
+            />
+          </h1>
+          <span className="hidden h-5 w-px shrink-0 bg-slate-700/80 sm:block" aria-hidden="true" />
+          <p className="min-w-0 text-xs font-medium leading-snug tracking-wide text-slate-400 sm:text-sm">
+            Create Professional Product Ads in Seconds
+          </p>
+          <ol className="ml-auto hidden shrink-0 items-center gap-2 md:flex" aria-label="How it works">
+            {[
+              ["1", "Upload"],
+              ["2", "Style"],
+              ["3", "Download"],
+            ].map(([step, label], index) => (
+              <li key={label} className="flex items-center gap-2">
+                {index > 0 && <span className="h-px w-4 bg-slate-700" aria-hidden="true" />}
+                <span className="flex h-4 w-4 items-center justify-center rounded-full border border-slate-700 bg-slate-800/70 font-mono text-[9px] font-semibold text-emerald-300">
+                  {step}
+                </span>
+                <span className="text-[11px] font-medium text-slate-400">{label}</span>
+              </li>
+            ))}
+          </ol>
         </header>
 
-        <div className="grid gap-6 lg:grid-cols-[minmax(380px,440px)_minmax(0,1fr)]">
-          <section className="rounded-2xl border border-slate-800/80 bg-slate-900/55 p-5 backdrop-blur sm:p-6">
-            <div className="mb-5 flex items-center justify-between">
-              <div>
-                <h2 className="text-base font-semibold text-white">Campaign Controls</h2>
-                <p className="mt-0.5 text-xs text-slate-400">Everything the creative engine needs.</p>
-              </div>
-              <button
-                type="button"
-                onClick={loadDemo}
-                className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-3 py-1.5 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-400/20"
-              >
-                <IconSpark className="h-3.5 w-3.5" />
-                Load Demo Watch Sample
-              </button>
-            </div>
+        <div className="grid gap-6 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(380px,440px)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]">
+          <section aria-busy={busy} className={`${panelClass} flex flex-col overflow-hidden lg:min-h-0`}>
+            <div ref={controlsScrollRef} className="min-h-0 flex-1 p-5 sm:p-6 lg:overflow-y-auto lg:overscroll-contain">
+              <ol className="mb-5 grid grid-cols-2 gap-1.5 sm:grid-cols-4" aria-label="Campaign steps">
+                {steps.map((step, index) => {
+                  const active = index === navStep;
+                  return (
+                    <li key={step.label} className="min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => scrollToStep(index)}
+                        aria-current={active ? "step" : undefined}
+                        aria-label={`${step.label}${step.done ? " (completed)" : ""}`}
+                        className={`${focusRing} flex w-full items-center gap-1.5 rounded-lg border px-2 py-1.5 text-left text-[10px] font-semibold transition ${
+                          active
+                            ? "border-emerald-400/60 bg-slate-800/80 text-slate-100 shadow-[0_0_0_1px_rgba(52,211,153,.15)]"
+                            : step.done
+                              ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-200 hover:border-emerald-400/50"
+                              : "border-slate-800 bg-slate-950/40 text-slate-400 hover:border-slate-700 hover:text-slate-200"
+                        }`}
+                      >
+                        <span
+                          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[9px] ${
+                            step.done
+                              ? "bg-emerald-400 text-slate-950"
+                              : active
+                                ? "bg-slate-600 text-white"
+                                : "bg-slate-800 text-slate-400"
+                          }`}
+                        >
+                          {step.done ? <IconCheck className="h-2.5 w-2.5" /> : index + 1}
+                        </span>
+                        <span className="truncate">{step.label}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ol>
 
-            <div>
-              <div className="mb-1.5 flex items-center justify-between">
-                <span className={labelClass + " mb-0"}>Product Images · {productImages.length}/4</span>
-                <span className="text-[10px] text-slate-500">Front · Side · Back · Detail</span>
-              </div>
+              {(draftRestored || draftSaved) && (
+                <p
+                  className="mb-4 flex items-center gap-1.5 text-[11px] text-slate-400"
+                  role="status"
+                  aria-live="polite"
+                >
+                  <span
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${draftRestored ? "bg-sky-400" : "bg-emerald-400"}`}
+                  />
+                  {draftRestored ? "Draft restored from this device." : "Draft saved on this device."}
+                </p>
+              )}
+
+            <div ref={productSectionRef} className="scroll-mt-6">
+              <SectionLabel
+                step="01"
+                title="Product photos"
+                hint={`${productImages.length}/${MAX_IMAGES} · Front · Side · Back · Detail`}
+              />
               <div
-                onDragOver={(event) => {
+                onDragEnter={(event) => {
                   event.preventDefault();
+                  productDragDepth.current += 1;
                   setDraggingProduct(true);
                 }}
-                onDragLeave={() => setDraggingProduct(false)}
+                onDragOver={(event) => {
+                  event.preventDefault();
+                }}
+                onDragLeave={(event) => {
+                  event.preventDefault();
+                  productDragDepth.current = Math.max(0, productDragDepth.current - 1);
+                  if (productDragDepth.current === 0) setDraggingProduct(false);
+                }}
                 onDrop={(event) => {
                   event.preventDefault();
+                  productDragDepth.current = 0;
                   setDraggingProduct(false);
                   addProductFiles(Array.from(event.dataTransfer.files));
                 }}
-                className={`rounded-xl border border-dashed p-4 transition ${
-                  draggingProduct ? "border-emerald-400 bg-emerald-400/10" : "border-slate-700 bg-slate-950/40"
-                }`}
+                className={`rounded-2xl border transition duration-200 ${
+                  fieldErrors.images
+                    ? "border-red-400/60 bg-red-500/5"
+                    : draggingProduct
+                      ? "border-emerald-400/80 bg-emerald-400/[0.07] shadow-[0_0_0_4px_rgba(52,211,153,.08)]"
+                      : productImages.length > 0
+                        ? "border-solid border-slate-800 bg-slate-950/35"
+                        : "border-dashed border-slate-700/90 bg-gradient-to-br from-slate-900/70 via-slate-950/50 to-emerald-950/20"
+                } ${productImages.length === 0 ? "p-4 sm:p-5" : "p-3"}`}
               >
-                <button
-                  type="button"
-                  onClick={() => productInputRef.current?.click()}
-                  className="flex w-full flex-col items-center gap-1.5 py-3 text-center"
-                >
-                  <IconUpload className="h-6 w-6 text-emerald-300" />
-                  <span className="text-sm font-medium text-slate-200">Drop product photos or click to browse</span>
-                  <span className="text-xs text-slate-500">PNG, JPG or WEBP · up to 4 images</span>
-                </button>
+                {productImages.length === 0 ? (
+                  <button
+                    ref={productUploadButtonRef}
+                    type="button"
+                    onClick={() => productInputRef.current?.click()}
+                    aria-invalid={Boolean(fieldErrors.images)}
+                    aria-describedby="product-upload-hint product-upload-status"
+                    className={`${focusRing} group flex w-full flex-col items-center gap-2 rounded-xl px-3 py-4 text-center transition hover:bg-slate-900/30`}
+                  >
+                    <span className="flex h-12 w-12 items-center justify-center rounded-2xl border border-emerald-400/25 bg-emerald-400/10 text-emerald-300 shadow-[0_0_28px_-8px_rgba(52,211,153,.55)] transition duration-200 group-hover:scale-105 group-hover:border-emerald-400/50">
+                      <IconUpload className="h-5 w-5" />
+                    </span>
+                    <span className="text-sm font-semibold text-slate-100">Drop product photos or click to browse</span>
+                    <span id="product-upload-hint" className="text-xs text-slate-400">
+                      PNG, JPG or WEBP · up to {MAX_IMAGES} photos · max {MAX_FILE_MB}MB each
+                    </span>
+                    <span className="mt-1 inline-flex items-center gap-1.5 rounded-full border border-slate-700/80 bg-slate-900/70 px-2.5 py-1 text-[10px] font-medium text-slate-400">
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                      Front · Side · Back · Detail
+                    </span>
+                  </button>
+                ) : (
+                  <div className="grid grid-cols-4 gap-2.5">
+                    {productImages.map((item, index) => (
+                      <div
+                        key={item.id}
+                        className="group relative aspect-square overflow-hidden rounded-xl border border-slate-700/80 bg-slate-900 shadow-[0_8px_24px_-16px_rgba(0,0,0,.9)]"
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={item.url}
+                          alt={`${item.label} product view`}
+                          className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.04]"
+                        />
+                        <span className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/95 via-slate-950/55 to-transparent px-1.5 pb-1.5 pt-6 text-center text-[10px] font-semibold tracking-wide text-slate-100">
+                          {item.label || `Angle ${index + 1}`}
+                        </span>
+                        <div className="absolute inset-x-1 top-1 flex items-center justify-between opacity-100 transition sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              replaceIdRef.current = item.id;
+                              replaceInputRef.current?.click();
+                            }}
+                            className={`${focusRing} flex h-6 w-6 items-center justify-center rounded-lg bg-slate-950/75 text-slate-200 backdrop-blur transition hover:bg-emerald-500 hover:text-slate-950`}
+                            aria-label={`Replace ${item.label} image`}
+                            title="Replace image"
+                          >
+                            <IconRefresh className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => removeProductImage(item.id)}
+                            className={`${focusRing} flex h-6 w-6 items-center justify-center rounded-lg bg-slate-950/75 text-slate-200 backdrop-blur transition hover:bg-red-500 hover:text-white`}
+                            aria-label={`Remove ${item.label} image`}
+                          >
+                            <IconTrash className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                    {productImages.length < MAX_IMAGES && (
+                      <AddPhotoTile onClick={() => productInputRef.current?.click()} count={productImages.length} max={MAX_IMAGES} />
+                    )}
+                  </div>
+                )}
                 <input
                   ref={productInputRef}
                   type="file"
@@ -660,47 +1117,59 @@ export default function Home() {
                     event.target.value = "";
                   }}
                 />
+                <input
+                  ref={replaceInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(event) => {
+                    replaceProductImage(event.target.files);
+                    event.target.value = "";
+                  }}
+                />
 
-                {productImages.length > 0 && (
-                  <div className="mt-3 grid grid-cols-4 gap-2">
-                    {productImages.map((item, index) => (
-                      <div key={item.id} className="group relative overflow-hidden rounded-lg border border-slate-700 bg-slate-900">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={item.url} alt={`${item.label} product view`} className="h-20 w-full object-cover" />
-                        <span className="absolute bottom-0 left-0 right-0 bg-slate-950/80 px-1.5 py-1 text-center text-[10px] font-semibold text-slate-200">
-                          {item.label || `Angle ${index + 1}`}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => removeProductImage(item.id)}
-                          className="absolute right-1 top-1 rounded-md bg-slate-950/80 p-1 text-slate-300 transition hover:bg-red-500 hover:text-white"
-                          aria-label={`Remove ${item.label} image`}
-                        >
-                          <IconTrash />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                <div id="product-upload-status" aria-live="polite">
+                  {fieldErrors.images && <p className="mt-2 text-center text-xs text-red-300">{fieldErrors.images}</p>}
+                  {uploadNotice && <p className="mt-2 text-center text-xs text-amber-300">{uploadNotice}</p>}
+                </div>
               </div>
             </div>
 
-            <div className="mt-5 space-y-4">
-              <div>
-                <label className={labelClass} htmlFor="product-name">Product Name</label>
+            <div className="mt-6 space-y-5">
+              <div ref={detailsSectionRef} className="scroll-mt-6">
+                <SectionLabel step="02" title="Product details" hint="Name required" />
+                <label className={labelClass} htmlFor="product-name">
+                  Product Name <span className="text-red-300">*</span>
+                </label>
                 <input
+                  ref={productNameRef}
                   id="product-name"
-                  className={inputClass}
+                  className={`${inputClass} ${
+                    fieldErrors.productName ? "border-red-400/70 focus:border-red-400 focus:ring-red-400/15" : ""
+                  }`}
                   value={productName}
-                  onChange={(event) => setProductName(event.target.value)}
+                  onChange={(event) => {
+                    setProductName(event.target.value);
+                    if (fieldErrors.productName) {
+                      setFieldErrors((previous) => ({ ...previous, productName: undefined }));
+                    }
+                  }}
+                  aria-invalid={Boolean(fieldErrors.productName)}
+                  aria-describedby={fieldErrors.productName ? "product-name-error" : undefined}
                   placeholder="e.g. Chrono Edge Luxury Watch"
                 />
+                {fieldErrors.productName && (
+                  <p id="product-name-error" className="mt-1.5 text-xs text-red-300">
+                    {fieldErrors.productName}
+                  </p>
+                )}
               </div>
 
               <div>
                 <label className={labelClass} htmlFor="raw-description">Rough Product Notes</label>
                 <textarea
                   id="raw-description"
+                  dir="auto"
                   className={`${inputClass} min-h-[84px] resize-y`}
                   value={rawDescription}
                   onChange={(event) => setRawDescription(event.target.value)}
@@ -708,228 +1177,343 @@ export default function Home() {
                 />
               </div>
 
-              <div>
-                <span className={labelClass}>Pricing &amp; Discount</span>
-                <div className="grid grid-cols-3 gap-2">
-                  <select
-                    aria-label="Currency"
-                    className={inputClass}
-                    value={currency}
-                    onChange={(event) => setCurrency(event.target.value)}
-                  >
-                    <option value="PKR">PKR</option>
-                    <option value="USD">USD</option>
-                    <option value="AED">AED</option>
-                  </select>
-                  <input
-                    aria-label="Original price"
-                    className={inputClass}
-                    inputMode="decimal"
-                    value={originalPrice}
-                    onChange={(event) => setOriginalPrice(event.target.value)}
-                    placeholder="Original"
-                  />
-                  <input
-                    aria-label="Discounted price"
-                    className={inputClass}
-                    inputMode="decimal"
-                    value={discountedPrice}
-                    onChange={(event) => setDiscountedPrice(event.target.value)}
-                    placeholder="Sale price"
-                  />
-                </div>
-                {discountPercent !== null && (
-                  <div className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-amber-400/10 px-3 py-1 text-xs font-semibold text-amber-300 ring-1 ring-inset ring-amber-400/25">
-                    {discountPercent}% OFF · auto discount badge
+              <div ref={pricingSectionRef} className="scroll-mt-6">
+                <SectionLabel step="03" title="Pricing & discount" hint="Optional" />
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-[88px_minmax(0,1fr)_minmax(0,1fr)] sm:gap-2">
+                  <div>
+                    <label className={labelClass} htmlFor="currency">Currency</label>
+                    <select
+                      id="currency"
+                      className={inputClass}
+                      value={currency}
+                      onChange={(event) => setCurrency(event.target.value)}
+                    >
+                      {CURRENCIES.map((item) => (
+                        <option key={item} value={item}>{item}</option>
+                      ))}
+                    </select>
                   </div>
+                  <div>
+                    <label className={labelClass} htmlFor="original-price">Original price</label>
+                    <input
+                      id="original-price"
+                      className={`${inputClass} tabular-nums px-2.5 text-[13px] placeholder:text-xs ${
+                        priceErrors.original ? "border-red-400/70 focus:border-red-400 focus:ring-red-400/15" : ""
+                      }`}
+                      inputMode="decimal"
+                      value={originalPrice}
+                      onChange={(event) => setOriginalPrice(event.target.value)}
+                      placeholder="Original price"
+                      aria-invalid={Boolean(priceErrors.original)}
+                      aria-describedby={priceErrorText ? "pricing-error" : undefined}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelClass} htmlFor="discounted-price">Discounted price</label>
+                    <input
+                      id="discounted-price"
+                      className={`${inputClass} tabular-nums px-2.5 text-[13px] placeholder:text-xs ${
+                        priceErrors.discounted ? "border-red-400/70 focus:border-red-400 focus:ring-red-400/15" : ""
+                      }`}
+                      inputMode="decimal"
+                      value={discountedPrice}
+                      onChange={(event) => setDiscountedPrice(event.target.value)}
+                      placeholder="Discounted price"
+                      aria-invalid={Boolean(priceErrors.discounted)}
+                      aria-describedby={priceErrorText ? "pricing-error" : undefined}
+                    />
+                  </div>
+                </div>
+                {priceErrorText && (
+                  <p
+                    id="pricing-error"
+                    role={priceErrors.compare ? "status" : "alert"}
+                    className={`mt-2 text-[11px] leading-relaxed ${
+                      priceErrors.compare ? "text-amber-300" : "text-red-300"
+                    }`}
+                  >
+                    {priceErrorText}
+                  </p>
                 )}
               </div>
 
-              <div className="rounded-xl border border-slate-700/70 bg-slate-950/50 p-3.5">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <p className="text-sm font-medium text-slate-100">Human Interaction Mode</p>
-                    <p className="mt-0.5 text-xs text-slate-500">Show a model wearing or naturally using the product.</p>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={isInteractive}
-                    onClick={() => setIsInteractive((value) => !value)}
-                    className={`relative h-6 w-11 shrink-0 rounded-full transition ${isInteractive ? "bg-emerald-500" : "bg-slate-700"}`}
-                  >
-                    <span
-                      className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${
-                        isInteractive ? "left-[22px]" : "left-0.5"
-                      }`}
-                    />
-                  </button>
-                </div>
-
-                <div className={`grid transition-all duration-300 ${isInteractive ? "mt-3 grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}>
-                  <div className="overflow-hidden">
-                    <div
-                      onDragOver={(event) => {
-                        event.preventDefault();
-                        setDraggingReference(true);
-                      }}
-                      onDragLeave={() => setDraggingReference(false)}
-                      onDrop={(event) => {
-                        event.preventDefault();
-                        setDraggingReference(false);
-                        addReferenceFiles(Array.from(event.dataTransfer.files));
-                      }}
-                      className={`rounded-lg border border-dashed p-3 ${
-                        draggingReference ? "border-emerald-400 bg-emerald-400/10" : "border-slate-700 bg-slate-900/60"
-                      }`}
+              <div>
+                <SectionLabel step="04" title="Human interaction" hint="Optional" />
+                <div className={subPanelClass}>
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-medium text-slate-100">Show a model using the product</p>
+                      <p className="mt-0.5 text-xs text-slate-400">Wearing, holding or naturally using it.</p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={isInteractive}
+                      aria-label="Human interaction mode"
+                      onClick={() => setIsInteractive((value) => !value)}
+                      className={`${focusRing} relative h-6 w-11 shrink-0 rounded-full transition ${isInteractive ? "bg-emerald-500" : "bg-slate-700"}`}
                     >
-                      <button type="button" onClick={() => referenceInputRef.current?.click()} className="flex w-full items-center justify-center gap-2 text-xs text-slate-300">
-                        <IconUpload className="h-4 w-4 text-emerald-300" />
-                        Add reference wear photos ({referenceImages.length}/4)
-                      </button>
-                      <input
-                        ref={referenceInputRef}
-                        type="file"
-                        accept="image/*"
-                        multiple
-                        className="hidden"
-                        onChange={(event) => {
-                          addReferenceFiles(Array.from(event.target.files ?? []));
-                          event.target.value = "";
-                        }}
+                      <span
+                        className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${
+                          isInteractive ? "left-[22px]" : "left-0.5"
+                        }`}
                       />
-                      <p className="mt-2 text-center text-[11px] leading-relaxed text-slate-500">
-                        Optional: Upload photos showing how it&apos;s worn. Leave empty for laptops, books, or gadgets—AI will automatically show a model reading, typing, or using it.
-                      </p>
-                      {referenceImages.length > 0 && (
-                        <div className="mt-3 grid grid-cols-4 gap-2">
-                          {referenceImages.map((item) => (
-                            <div key={item.id} className="relative overflow-hidden rounded-md border border-slate-700">
-                              {/* eslint-disable-next-line @next/next/no-img-element */}
-                              <img src={item.url} alt="Reference wear" className="h-14 w-full object-cover" />
-                              <button
-                                type="button"
-                                onClick={() => removeReferenceImage(item.id)}
-                                className="absolute right-0.5 top-0.5 rounded bg-slate-950/80 p-0.5 text-slate-300 hover:text-white"
-                                aria-label="Remove reference image"
-                              >
-                                <IconTrash />
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      )}
+                    </button>
+                  </div>
+
+                  <div className={`grid transition-all duration-300 ${isInteractive ? "mt-3 grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}>
+                    <div className="overflow-hidden">
+                      <div
+                        onDragEnter={(event) => {
+                          event.preventDefault();
+                          referenceDragDepth.current += 1;
+                          setDraggingReference(true);
+                        }}
+                        onDragOver={(event) => {
+                          event.preventDefault();
+                        }}
+                        onDragLeave={(event) => {
+                          event.preventDefault();
+                          referenceDragDepth.current = Math.max(0, referenceDragDepth.current - 1);
+                          if (referenceDragDepth.current === 0) setDraggingReference(false);
+                        }}
+                        onDrop={(event) => {
+                          event.preventDefault();
+                          referenceDragDepth.current = 0;
+                          setDraggingReference(false);
+                          addReferenceFiles(Array.from(event.dataTransfer.files));
+                        }}
+                        className={`mt-3 rounded-xl border p-3 transition duration-200 ${
+                          draggingReference
+                            ? "border-emerald-400/80 bg-emerald-400/[0.07] shadow-[0_0_0_4px_rgba(52,211,153,.08)]"
+                            : referenceImages.length > 0
+                              ? "border-solid border-slate-800 bg-slate-950/40"
+                              : "border-dashed border-slate-700 bg-slate-900/50"
+                        }`}
+                      >
+                        {referenceImages.length === 0 ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => referenceInputRef.current?.click()}
+                              className={`${focusRing} group flex w-full flex-col items-center gap-1.5 rounded-lg px-3 py-3 text-center transition hover:bg-slate-900/40`}
+                            >
+                              <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-emerald-400/25 bg-emerald-400/10 text-emerald-300 transition duration-200 group-hover:scale-105 group-hover:border-emerald-400/50">
+                                <IconUpload className="h-4 w-4" />
+                              </span>
+                              <span className="text-xs font-semibold text-slate-200">Add reference wear photos</span>
+                              <span className="text-[10px] text-slate-400">
+                                Optional · up to {MAX_IMAGES} photos · drag &amp; drop or browse
+                              </span>
+                            </button>
+                            <p className="mx-auto mt-1 max-w-md text-center text-[11px] leading-relaxed text-slate-400">
+                              Upload photos showing how it&apos;s worn. Leave empty for laptops, books, or gadgets—AI will automatically show a model reading, typing, or using it.
+                            </p>
+                          </>
+                        ) : (
+                          <div className="grid grid-cols-4 gap-2.5">
+                            {referenceImages.map((item) => (
+                              <div key={item.id} className="group relative aspect-square overflow-hidden rounded-lg border border-slate-700/80 bg-slate-900">
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img src={item.url} alt="Reference wear" className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.04]" />
+                                <button
+                                  type="button"
+                                  onClick={() => removeReferenceImage(item.id)}
+                                  className={`${focusRing} absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-lg bg-slate-950/75 text-slate-200 backdrop-blur transition hover:bg-red-500 hover:text-white sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100`}
+                                  aria-label="Remove reference image"
+                                >
+                                  <IconTrash className="h-3 w-3" />
+                                </button>
+                              </div>
+                            ))}
+                            {referenceImages.length < MAX_IMAGES && (
+                              <AddPhotoTile onClick={() => referenceInputRef.current?.click()} count={referenceImages.length} max={MAX_IMAGES} />
+                            )}
+                          </div>
+                        )}
+                        <input
+                          ref={referenceInputRef}
+                          type="file"
+                          accept="image/*"
+                          multiple
+                          className="hidden"
+                          onChange={(event) => {
+                            addReferenceFiles(Array.from(event.target.files ?? []));
+                            event.target.value = "";
+                          }}
+                        />
+                      </div>
                     </div>
                   </div>
                 </div>
               </div>
 
               <div>
-                <span className={labelClass}>Creative Style</span>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-5 lg:grid-cols-5">
-                  {STYLES.map((item) => (
-                    <button
-                      key={item.key}
-                      type="button"
-                      onClick={() => setStyle(item.key)}
-                      className={`relative overflow-hidden rounded-xl border px-2 py-3 text-left transition ${
-                        style === item.key
-                          ? "border-emerald-400/70 bg-emerald-400/10"
-                          : "border-slate-700 bg-slate-950/40 hover:border-slate-600"
-                      }`}
-                    >
-                      <span className={`absolute inset-0 bg-gradient-to-br ${item.gradient} opacity-60`} />
-                      <span className="relative flex items-center gap-1.5 text-xs font-semibold text-white">
-                        <span className={`h-2 w-2 rounded-full ${item.dot}`} />
-                        {item.label}
-                      </span>
-                      {style === item.key && (
-                        <span className="absolute right-1.5 top-1.5 text-emerald-300">
-                          <IconCheck className="h-3.5 w-3.5" />
+                <SectionLabel step="05" title="Creative style" hint={style === "auto" ? "Recommended" : undefined} />
+                <div className="-mx-1 -my-1 flex snap-x snap-mandatory gap-1.5 overflow-x-auto px-1 py-1 pb-2 sm:mx-0 sm:my-0 sm:grid sm:grid-cols-6 sm:overflow-visible sm:px-0 sm:py-0 sm:pb-0">
+                  {STYLES.map((item) => {
+                    const selected = style === item.key;
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        aria-pressed={selected}
+                        title={item.hint}
+                        onClick={() => setStyle(item.key)}
+                        className={`${focusRing} group relative min-w-[70px] shrink-0 basis-[calc((100%-1.5rem)/4)] snap-start overflow-hidden rounded-lg border text-center transition duration-200 sm:min-w-0 sm:basis-auto ${
+                          selected
+                            ? "border-emerald-400/80 bg-emerald-400/10 shadow-[0_0_0_1px_rgba(52,211,153,.25),0_10px_24px_-16px_rgba(52,211,153,.6)]"
+                            : "border-slate-700/80 bg-slate-950/50 hover:-translate-y-0.5 hover:border-slate-500 hover:bg-slate-900/60"
+                        }`}
+                      >
+                        <span className="relative block h-9 overflow-hidden sm:h-12">
+                          <StyleArtifact kind={item.key} />
+                          <span
+                            className={`absolute inset-0 transition ${
+                              selected ? "bg-transparent" : "bg-slate-950/25 group-hover:bg-transparent"
+                            }`}
+                          />
                         </span>
-                      )}
-                    </button>
-                  ))}
+                        <span className="flex items-center justify-center gap-1 px-1 py-1.5">
+                          <span className={`hidden h-1.5 w-1.5 shrink-0 rounded-full sm:block ${item.dot}`} />
+                          <span className="truncate text-[9px] font-semibold leading-none text-slate-100 sm:text-[11px]">
+                            {item.label}
+                          </span>
+                        </span>
+                        {selected && (
+                          <span className="absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-emerald-400 text-slate-950 shadow-[0_2px_8px_rgba(0,0,0,.35)]">
+                            <IconCheck className="h-2.5 w-2.5" />
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
+                <p className="mt-2 text-[11px] leading-relaxed text-slate-400">
+                  {STYLES.find((item) => item.key === style)?.hint}
+                </p>
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label className={labelClass} htmlFor="platform">Platform Format</label>
-                  <select
-                    id="platform"
-                    className={inputClass}
-                    value={platform}
-                    onChange={(event) => setPlatform(event.target.value as PlatformKey)}
-                  >
-                    {PLATFORMS.map((item) => (
-                      <option key={item.key} value={item.key}>{item.label}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className={labelClass} htmlFor="language">Language</label>
-                  <select
-                    id="language"
-                    className={inputClass}
-                    value={language}
-                    onChange={(event) => setLanguage(event.target.value as LanguageKey)}
-                  >
-                    {LANGUAGES.map((item) => (
-                      <option key={item.key} value={item.key}>{item.label}</option>
-                    ))}
-                  </select>
+              <div>
+                <SectionLabel step="06" title="Format & language" />
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className={labelClass} htmlFor="platform">Platform Format</label>
+                    <select
+                      id="platform"
+                      className={inputClass}
+                      value={platform}
+                      onChange={(event) => setPlatform(event.target.value as PlatformKey)}
+                    >
+                      {PLATFORMS.map((item) => (
+                        <option key={item.key} value={item.key}>{item.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className={labelClass} htmlFor="language">Language</label>
+                    <select
+                      id="language"
+                      className={inputClass}
+                      value={language}
+                      onChange={(event) => setLanguage(event.target.value as LanguageKey)}
+                    >
+                      {LANGUAGES.map((item) => (
+                        <option key={item.key} value={item.key}>{item.label}</option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
               </div>
-
-              <button
-                type="button"
-                onClick={handleGenerate}
-                disabled={busy}
-                className="group relative flex w-full items-center justify-center gap-2 overflow-hidden rounded-xl bg-gradient-to-r from-emerald-400 to-teal-500 px-4 py-3 text-sm font-bold text-slate-950 shadow-glow transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {busy && <span className="absolute inset-0 animate-shimmer bg-gradient-to-r from-transparent via-white/40 to-transparent" />}
-                <IconSpark className="relative h-4 w-4" />
-                <span className="relative">{busy ? "Generating…" : "Generate Ad"}</span>
-              </button>
-
-              {busy && (
-                <div className="rounded-xl border border-emerald-400/20 bg-emerald-400/5 p-3.5">
-                  <div className="mb-2 flex items-center gap-2 text-xs font-medium text-emerald-200">
-                    <span className="h-2 w-2 animate-pulseSoft rounded-full bg-emerald-400" />
-                    {PROGRESS_STEPS[stepIndex]}
-                    {jobId && <span className="ml-auto font-mono text-[10px] text-slate-500">{jobId.slice(0, 8)}</span>}
-                  </div>
-                  <div className="h-1.5 overflow-hidden rounded-full bg-slate-800">
-                    <div
-                      className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-teal-400 transition-all duration-700"
-                      style={{ width: `${18 + stepIndex * 19}%` }}
-                    />
-                  </div>
-                </div>
-              )}
 
               {error && (
                 <div role="alert" className="rounded-xl border border-red-400/30 bg-red-500/10 px-3.5 py-3 text-xs leading-relaxed text-red-200">
                   {error}
                 </div>
               )}
+
+              {statusNotice && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="flex items-start gap-2 rounded-xl border border-slate-700/80 bg-slate-900/70 px-3.5 py-3 text-xs leading-relaxed text-slate-300"
+                >
+                  <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
+                  <span className="flex-1">{statusNotice}</span>
+                  <button
+                    type="button"
+                    onClick={() => setStatusNotice(null)}
+                    aria-label="Dismiss notice"
+                    className={`${focusRing} -m-1 rounded-md p-1 text-slate-500 transition hover:text-white`}
+                  >
+                    ×
+                  </button>
+                </div>
+              )}
+            </div>
+            </div>
+
+            <div className="relative hidden shrink-0 overflow-hidden border-t border-slate-800/80 bg-slate-950/80 px-4 pb-4 pt-3.5 backdrop-blur-xl lg:block">
+              <div className="pointer-events-none absolute -top-14 left-1/2 h-24 w-3/4 -translate-x-1/2 rounded-full bg-emerald-400/15 blur-2xl" aria-hidden="true" />
+              <div className="relative">
+                <div className="mb-2.5 flex items-center justify-between gap-2">
+                  <p className="flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-slate-300" role="status" aria-live="polite">
+                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${busy ? "animate-pulse bg-emerald-300" : hasImages && hasName ? "bg-emerald-400" : "bg-slate-500"}`} />
+                    <span className="truncate">{busy ? PROGRESS_STEPS[stepIndex] : readiness}</span>
+                  </p>
+                  {busy ? (
+                    <button
+                      type="button"
+                      onClick={cancelGeneration}
+                      className={`${focusRing} shrink-0 rounded-md px-2 py-0.5 text-[10px] font-semibold text-slate-400 transition hover:text-white`}
+                    >
+                      Cancel request
+                    </button>
+                  ) : jobId && !result ? (
+                    <span className="shrink-0 font-mono text-[10px] text-slate-500">{jobId.slice(0, 8)}</span>
+                  ) : null}
+                </div>
+                {busy && (
+                  <div className="mb-2.5 h-1.5 overflow-hidden rounded-full bg-slate-800">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-teal-400 transition-all duration-700"
+                      style={{ width: `${18 + stepIndex * 19}%` }}
+                    />
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={handleGenerate}
+                  disabled={busy}
+                  className={`${focusRing} group relative flex w-full items-center justify-center gap-2 overflow-hidden rounded-xl border border-emerald-300/40 bg-gradient-to-r from-emerald-400 via-emerald-300 to-teal-400 px-4 py-3 text-sm font-bold text-slate-950 shadow-[0_12px_32px_-14px_rgba(52,211,153,.65),inset_0_1px_0_rgba(255,255,255,.45)] transition duration-200 hover:brightness-110 active:scale-[.99] disabled:cursor-not-allowed disabled:opacity-60 disabled:active:scale-100`}
+                >
+                  <span className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/25 via-transparent to-transparent opacity-70" />
+                  {busy && <span className="absolute inset-0 animate-shimmer bg-gradient-to-r from-transparent via-white/45 to-transparent" />}
+                  <IconSpark className={`relative h-4 w-4 ${busy ? "animate-pulse" : "transition-transform duration-300 group-hover:rotate-12 group-hover:scale-110"}`} />
+                  <span className="relative tracking-tight">{busy ? "Generating…" : "Generate Ad"}</span>
+                </button>
+              </div>
             </div>
           </section>
 
-          <section className="rounded-2xl border border-slate-800/80 bg-slate-900/55 p-5 backdrop-blur sm:p-6">
+          <section
+            ref={resultSectionRef}
+            id="result"
+            aria-busy={busy}
+            className={`${panelClass} scroll-mt-24 p-5 sm:p-6 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain`}
+          >
             <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-base font-semibold text-white">Result &amp; SEO Studio</h2>
-                <p className="mt-0.5 text-xs text-slate-400">Preview, refine and ship your creative.</p>
+                <h2 className="text-base font-semibold tracking-tight text-white">Ad preview &amp; copy</h2>
+                <p className="mt-0.5 text-xs text-slate-400">Preview, refine and export your finished creative.</p>
               </div>
               {result && (
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={downloadAd}
-                    disabled={isDownloading}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-400 px-3 py-2 text-xs font-bold text-slate-950 transition hover:bg-emerald-300 disabled:opacity-60"
+                    disabled={isDownloading || busy}
+                    className={`${focusRing} inline-flex items-center gap-1.5 rounded-lg bg-emerald-400 px-3 py-2 text-xs font-bold text-slate-950 transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-60`}
                   >
                     <IconDownload />
                     {isDownloading ? "Preparing…" : "Download Ad PNG"}
@@ -937,173 +1521,532 @@ export default function Home() {
                   <button
                     type="button"
                     onClick={shareOnWhatsApp}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/30 bg-emerald-400/10 px-3 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-400/20"
+                    disabled={busy}
+                    className={`${focusRing} inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/30 bg-emerald-400/10 px-3 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-400/20 disabled:cursor-not-allowed disabled:opacity-50`}
                   >
                     <IconShare />
                     Share on WhatsApp
+                  </button>
+                  {afterUrl && (
+                    <a
+                      href={afterUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      tabIndex={busy ? -1 : undefined}
+                      aria-disabled={busy || undefined}
+                      className={`${focusRing} inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/60 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:border-emerald-400/40 hover:text-white ${
+                        busy ? "pointer-events-none opacity-50" : ""
+                      }`}
+                    >
+                      <IconExternal />
+                      Open full size
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleGenerate}
+                    disabled={busy}
+                    className={`${focusRing} inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/60 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:border-emerald-400/40 hover:text-white disabled:cursor-not-allowed disabled:opacity-60`}
+                  >
+                    <IconRefresh />
+                    Regenerate
                   </button>
                 </div>
               )}
             </div>
 
-            <div className="rounded-2xl border border-slate-800 bg-slate-950/50 p-3 sm:p-4">
-              {!afterUrl || !beforeUrl ? (
-                <div className="flex h-[min(58vh,540px)] flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-slate-700 text-center">
-                  <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-800/70 text-slate-400">
-                    <IconSpark className="h-7 w-7" />
+            <div className={`${subPanelClass} p-3 sm:p-4`}>
+              {busy && !afterUrl ? (
+                <div className="flex min-h-[min(62vh,560px)] items-center justify-center">
+                  <div
+                    className="relative overflow-hidden rounded-xl border border-slate-800 bg-slate-900/50 shadow-[0_24px_60px_-30px_rgba(0,0,0,.9)]"
+                    style={comparisonStyle}
+                  >
+                    <div className="absolute inset-0 animate-pulse bg-gradient-to-br from-slate-800/70 via-slate-900 to-emerald-950/30" />
+                    <div className="absolute left-4 top-4 h-6 w-24 rounded-full bg-slate-700/60" />
+                    <div className="absolute left-1/2 top-1/2 h-32 w-32 -translate-x-1/2 -translate-y-1/2 rounded-[2rem] bg-slate-700/40" />
+                    <div className="absolute inset-x-10 bottom-10 space-y-2.5">
+                      <div className="h-4 w-2/3 rounded-full bg-slate-700/50" />
+                      <div className="h-3 w-1/2 rounded-full bg-slate-700/35" />
+                    </div>
+                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-slate-950/45 px-4 text-center backdrop-blur-[1px]">
+                      <span className="flex h-11 w-11 items-center justify-center rounded-full border border-emerald-400/30 bg-slate-950/70 text-emerald-300 shadow-[0_0_28px_-8px_rgba(52,211,153,.7)]">
+                        <IconSpark className="h-5 w-5 animate-pulse" />
+                      </span>
+                      <p className="text-xs font-semibold text-emerald-200">Building your creative…</p>
+                      <p className="max-w-[240px] text-[11px] leading-relaxed text-slate-400" role="status" aria-live="polite">
+                        {PROGRESS_STEPS[stepIndex]}
+                      </p>
+                    </div>
                   </div>
-                  <p className="text-sm font-medium text-slate-300">Your ad preview will appear here</p>
-                  <p className="max-w-xs text-xs leading-relaxed text-slate-500">
-                    Add a product photo, choose a style, then hit Generate Ad to compare raw vs. finished creative.
-                  </p>
+                </div>
+              ) : !afterUrl ? (
+                <div className="relative flex h-[min(58vh,540px)] flex-col items-center justify-center overflow-hidden rounded-xl border border-slate-800/80 bg-gradient-to-b from-slate-900/50 via-slate-950/30 to-emerald-950/10 px-6 text-center">
+                  <div
+                    className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(148,163,184,0.10)_1px,transparent_1px)] [background-size:22px_22px] [mask-image:radial-gradient(ellipse_at_center,black,transparent_72%)]"
+                    aria-hidden="true"
+                  />
+                  <div className="pointer-events-none absolute -top-24 left-1/2 h-56 w-56 -translate-x-1/2 rounded-full bg-emerald-400/10 blur-3xl" aria-hidden="true" />
+                  <div className="relative flex flex-col items-center">
+                    <div className="relative flex h-16 w-16 items-center justify-center rounded-2xl border border-emerald-400/25 bg-gradient-to-br from-emerald-400/15 via-slate-900 to-slate-950 text-emerald-300 shadow-[0_18px_50px_-20px_rgba(52,211,153,.65)]">
+                      <IconSpark className="h-7 w-7" />
+                      <span className="absolute -right-1 -top-1 h-3 w-3 rounded-full border-2 border-slate-950 bg-emerald-400" />
+                    </div>
+                    <span className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-slate-700/80 bg-slate-900/70 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[.16em] text-slate-400">
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                      Creative preview
+                    </span>
+                    <h3 className="mt-3 text-base font-semibold tracking-tight text-white sm:text-lg">
+                      Your ad preview will appear here
+                    </h3>
+                    <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-slate-400 sm:text-[13px]">
+                      Add a product photo, pick a style, then press{" "}
+                      <span className="font-semibold text-slate-200">Generate Ad</span> to compare the raw shot
+                      with your finished creative.
+                    </p>
+                    <div className="mt-4 flex flex-wrap items-center justify-center gap-1.5 text-[10px] font-medium text-slate-400">
+                      {["Product photo", "Creative style", "Generate & compare"].map((label, index) => (
+                        <span
+                          key={label}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-slate-800 bg-slate-900/60 px-2.5 py-1"
+                        >
+                          <span className="font-mono text-[9px] font-semibold text-emerald-300">0{index + 1}</span>
+                          {label}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               ) : (
                 <div className="flex min-h-[min(62vh,560px)] items-center justify-center">
                   <div className="relative overflow-hidden rounded-xl ring-1 ring-slate-700" style={comparisonStyle}>
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={beforeUrl} alt="Original product photo" className="absolute inset-0 h-full w-full bg-slate-900 object-contain" />
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={afterUrl}
-                      alt="Generated ad creative"
-                      className="absolute inset-0 h-full w-full bg-slate-900 object-contain"
-                      style={{ clipPath: `inset(0 0 0 ${compareValue}%)` }}
-                    />
-                    <div
-                      className="pointer-events-none absolute inset-y-0 z-10 w-0.5 bg-white/90 shadow-[0_0_16px_rgba(255,255,255,.7)]"
-                      style={{ left: `${compareValue}%` }}
-                    >
-                      <span className="absolute left-1/2 top-1/2 flex h-10 w-10 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white bg-slate-950/80 text-[10px] font-bold text-white">
-                        ↔
-                      </span>
-                    </div>
-                    <span className="absolute left-3 top-3 z-20 rounded-full bg-slate-950/75 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-200">
-                      Before
-                    </span>
-                    <span className="absolute right-3 top-3 z-20 rounded-full bg-emerald-400/90 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-950">
-                      After
-                    </span>
-                    <input
-                      aria-label="Before and after comparison"
-                      type="range"
-                      min={0}
-                      max={100}
-                      value={compareValue}
-                      onChange={(event) => setCompareValue(Number(event.target.value))}
-                      className="compare-range absolute inset-0 z-20 h-full w-full cursor-ew-resize"
-                    />
+                    {beforeUrl ? (
+                      <>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={beforeUrl} alt="Original product photo" className="absolute inset-0 h-full w-full bg-slate-900 object-contain" />
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={afterUrl}
+                          alt="Generated ad creative"
+                          className="absolute inset-0 h-full w-full bg-slate-900 object-contain"
+                          style={{ clipPath: `inset(0 0 0 ${compareValue}%)` }}
+                        />
+                        <div
+                          className="pointer-events-none absolute inset-y-0 z-10 w-0.5 bg-white/90 shadow-[0_0_16px_rgba(255,255,255,.7)]"
+                          style={{ left: `${compareValue}%` }}
+                        >
+                          <span className="absolute left-1/2 top-1/2 flex h-10 w-10 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white bg-slate-950/80 text-[10px] font-bold text-white">
+                            ↔
+                          </span>
+                        </div>
+                        <span className="absolute left-3 top-3 z-20 rounded-full bg-slate-950/75 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-200">
+                          Before
+                        </span>
+                        <span className="absolute right-3 top-3 z-20 rounded-full bg-emerald-400/90 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-950">
+                          After
+                        </span>
+                        <input
+                          aria-label="Before and after comparison"
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={compareValue}
+                          disabled={busy}
+                          onChange={(event) => setCompareValue(Number(event.target.value))}
+                          className="compare-range absolute inset-0 z-20 h-full w-full cursor-ew-resize disabled:cursor-default"
+                        />
+                      </>
+                    ) : (
+                      <>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={afterUrl}
+                          alt="Generated ad creative"
+                          className="absolute inset-0 h-full w-full bg-slate-900 object-contain"
+                        />
+                        <span className="absolute left-3 top-3 z-20 rounded-full bg-slate-950/75 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-200">
+                          Finished ad
+                        </span>
+                      </>
+                    )}
+                    {busy && (
+                      <div
+                        className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-2.5 bg-slate-950/65 px-4 text-center backdrop-blur-sm"
+                        role="status"
+                        aria-live="polite"
+                      >
+                        <span className="h-9 w-9 animate-spin rounded-full border-2 border-emerald-400/30 border-t-emerald-400" />
+                        <p className="text-xs font-semibold text-emerald-200">Creating a new version…</p>
+                        <p className="max-w-xs text-[11px] leading-relaxed text-slate-300">
+                          {PROGRESS_STEPS[stepIndex]}
+                        </p>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
             </div>
 
             {result && (
-              <div className="mt-4 grid gap-4 xl:grid-cols-2">
-                <CopyCard
-                  title="Ad Headline & Social Caption"
-                  copied={copiedKey === "copy-block"}
-                  onCopy={() => copyToClipboard("copy-block", `${displayHeadline}\n\n${displayCaption}\n\n${displayHashtags.join(" ")}`)}
-                >
-                  <input
-                    aria-label="Ad headline"
-                    className={`${inputClass} font-semibold text-white`}
-                    value={displayHeadline}
-                    onChange={(event) => setHeadline(event.target.value)}
-                  />
-                  <textarea
-                    aria-label="Social caption"
-                    className={`${inputClass} mt-2 min-h-[110px] resize-y`}
-                    value={displayCaption}
-                    onChange={(event) => setCaption(event.target.value)}
-                  />
-                </CopyCard>
-
-                <CopyCard
-                  title="Polished Professional Description"
-                  copied={copiedKey === "description"}
-                  onCopy={() => copyToClipboard("description", displayDescription)}
-                >
-                  <textarea
-                    aria-label="Professional description"
-                    className={`${inputClass} min-h-[168px] resize-y`}
-                    value={displayDescription}
-                    onChange={(event) => setProfessionalDescription(event.target.value)}
-                    placeholder="The AI-refined product description will appear here."
-                  />
-                </CopyCard>
-
-                <CopyCard
-                  title="Hashtags & SEO Keywords"
-                  copied={copiedKey === "tags"}
-                  onCopy={() => copyToClipboard("tags", [...displayHashtags, ...displayKeywords].join(" "))}
-                >
-                  <p className="mb-2 text-[10px] font-semibold uppercase tracking-[.14em] text-slate-500">Hashtags</p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {displayHashtags.length ? (
-                      displayHashtags.map((tag) => (
-                        <button
-                          key={tag}
-                          type="button"
-                          onClick={() => copyToClipboard(`tag-${tag}`, tag)}
-                          className="rounded-full border border-emerald-400/25 bg-emerald-400/10 px-2.5 py-1 text-xs text-emerald-200 transition hover:bg-emerald-400/20"
-                        >
-                          {tag}
-                        </button>
-                      ))
-                    ) : (
-                      <span className="text-xs text-slate-500">No hashtags returned by this backend version.</span>
-                    )}
+              <>
+                <div className="mt-5 flex flex-wrap items-end justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold tracking-tight text-white">Copy &amp; offer details</h3>
+                    <p className="mt-0.5 text-xs text-slate-400">Edit the words freely. Image changes need Regenerate.</p>
                   </div>
-                  <p className="mb-2 mt-4 text-[10px] font-semibold uppercase tracking-[.14em] text-slate-500">SEO Keywords</p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {displayKeywords.length ? (
-                      displayKeywords.map((keyword) => (
-                        <button
-                          key={keyword}
-                          type="button"
-                          onClick={() => copyToClipboard(`keyword-${keyword}`, keyword)}
-                          className="rounded-full border border-sky-400/25 bg-sky-400/10 px-2.5 py-1 text-xs text-sky-200 transition hover:bg-sky-400/20"
-                        >
-                          {keyword}
-                        </button>
-                      ))
-                    ) : (
-                      <span className="text-xs text-slate-500">No SEO keywords returned by this backend version.</span>
-                    )}
-                  </div>
-                </CopyCard>
-
-                <div className="rounded-xl border border-slate-800 bg-slate-950/50 p-4">
-                  <p className="text-[10px] font-semibold uppercase tracking-[.14em] text-slate-500">Pricing Snapshot</p>
-                  <div className="mt-3 flex flex-wrap items-end gap-3">
-                    <div>
-                      <p className="text-xs text-slate-500">Sale price</p>
-                      <p className="text-2xl font-bold text-emerald-300">
-                        {currency} {Number(discountedPrice || result.discounted_price || 0).toLocaleString()}
-                      </p>
-                    </div>
-                    {Number(originalPrice) > Number(discountedPrice) && (
-                      <p className="pb-1 text-sm text-slate-500 line-through">
-                        {currency} {Number(originalPrice).toLocaleString()}
-                      </p>
-                    )}
-                    {(discountPercent !== null || result.discount_badge) && (
-                      <span className="mb-1 rounded-full bg-amber-400/15 px-3 py-1 text-xs font-bold text-amber-300">
-                        {result.discount_badge || `${discountPercent}% OFF`}
-                      </span>
-                    )}
-                  </div>
-                  <p className="mt-3 text-xs text-slate-500">
-                    CTA: <span className="font-semibold text-slate-300">{result.cta || "Shop Now"}</span>
-                    {result.badge ? ` · Badge: ${result.badge}` : ""}
-                  </p>
+                  {hasCopyEdits && (
+                    <button
+                      type="button"
+                      onClick={resetCopyEdits}
+                      disabled={busy}
+                      className={`${focusRing} inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/60 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-emerald-400/40 hover:text-white disabled:cursor-not-allowed disabled:opacity-50`}
+                    >
+                      <IconRefresh className="h-3.5 w-3.5" />
+                      Reset edits
+                    </button>
+                  )}
                 </div>
-              </div>
+
+                <div className="mt-3 grid gap-4 xl:grid-cols-2">
+                  <CopyCard
+                    title="Headline & caption"
+                    edited={Boolean(result) && (headline !== (result.headline ?? "") || caption !== (result.caption ?? ""))}
+                    copied={copiedKey === "copy-block"}
+                    disabled={busy}
+                    onCopy={() => copyToClipboard("copy-block", `${displayHeadline}\n\n${displayCaption}`)}
+                  >
+                    <label className="block">
+                      <span className="mb-1 flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-[.14em] text-slate-400">
+                        <span>Headline</span>
+                        <span className="font-mono font-normal normal-case tracking-normal text-slate-500">
+                          {displayHeadline.length} chars
+                        </span>
+                      </span>
+                      <input
+                        aria-label="Ad headline"
+                        dir="auto"
+                        disabled={busy}
+                        className={`${inputClass} font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50`}
+                        value={displayHeadline}
+                        onChange={(event) => setHeadline(event.target.value)}
+                      />
+                    </label>
+                    <label className="mt-2.5 block">
+                      <span className="mb-1 flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-[.14em] text-slate-400">
+                        <span>Social caption</span>
+                        <span className="font-mono font-normal normal-case tracking-normal text-slate-500">
+                          {displayCaption.length} chars
+                        </span>
+                      </span>
+                      <textarea
+                        aria-label="Social caption"
+                        dir="auto"
+                        disabled={busy}
+                        className={`${inputClass} min-h-[110px] resize-y disabled:cursor-not-allowed disabled:opacity-50`}
+                        value={displayCaption}
+                        onChange={(event) => setCaption(event.target.value)}
+                      />
+                    </label>
+                  </CopyCard>
+
+                  {result.professional_description && (
+                    <CopyCard
+                      title="Product description"
+                      edited={professionalDescription !== (result.professional_description ?? "")}
+                      copied={copiedKey === "description"}
+                      disabled={busy}
+                      onCopy={() => copyToClipboard("description", displayDescription)}
+                    >
+                      <label className="block">
+                        <span className="mb-1 flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-[.14em] text-slate-400">
+                          <span>Description</span>
+                          <span className="font-mono font-normal normal-case tracking-normal text-slate-500">
+                            {displayDescription.length} chars
+                          </span>
+                        </span>
+                        <textarea
+                          aria-label="Professional description"
+                          dir="auto"
+                          disabled={busy}
+                          className={`${inputClass} min-h-[168px] resize-y disabled:cursor-not-allowed disabled:opacity-50`}
+                          value={displayDescription}
+                          onChange={(event) => setProfessionalDescription(event.target.value)}
+                          placeholder="Refine the product description…"
+                        />
+                      </label>
+                    </CopyCard>
+                  )}
+
+                  {(displayHashtags.length > 0 || displayKeywords.length > 0) && (
+                    <CopyCard
+                      title="Hashtags & SEO keywords"
+                      copied={copiedKey === "tags"}
+                      disabled={busy}
+                      onCopy={() => copyToClipboard("tags", [...displayHashtags, ...displayKeywords].join(" "))}
+                    >
+                      {displayHashtags.length > 0 && (
+                        <div>
+                          <p className="mb-2 text-[10px] font-semibold uppercase tracking-[.14em] text-slate-400">
+                            Hashtags
+                          </p>
+                          <div className="flex flex-wrap gap-1.5">
+                            {displayHashtags.map((tag) => (
+                              <button
+                                key={tag}
+                                type="button"
+                                disabled={busy}
+                                onClick={() => copyToClipboard(`tag-${tag}`, tag)}
+                                className={`${focusRing} rounded-full border border-emerald-400/25 bg-emerald-400/10 px-2.5 py-1 text-xs text-emerald-200 transition hover:bg-emerald-400/20 disabled:cursor-not-allowed disabled:opacity-50`}
+                              >
+                                {tag}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      {displayKeywords.length > 0 && (
+                        <div className={displayHashtags.length > 0 ? "mt-4" : ""}>
+                          <p className="mb-2 text-[10px] font-semibold uppercase tracking-[.14em] text-slate-400">
+                            SEO keywords
+                          </p>
+                          <div className="flex flex-wrap gap-1.5">
+                            {displayKeywords.map((keyword) => (
+                              <button
+                                key={keyword}
+                                type="button"
+                                disabled={busy}
+                                onClick={() => copyToClipboard(`keyword-${keyword}`, keyword)}
+                                className={`${focusRing} rounded-full border border-sky-400/25 bg-sky-400/10 px-2.5 py-1 text-xs text-sky-200 transition hover:bg-sky-400/20 disabled:cursor-not-allowed disabled:opacity-50`}
+                              >
+                                {keyword}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </CopyCard>
+                  )}
+
+                  <div className={`${subPanelClass} flex flex-col justify-between`}>
+                    <div>
+                      <div className="flex items-center justify-between gap-3">
+                        <p className="text-[10px] font-semibold uppercase tracking-[.14em] text-slate-400">
+                          Pricing snapshot
+                        </p>
+                        {(discountPercent !== null || result.discount_badge) && (
+                          <span className="rounded-full bg-amber-400/15 px-2.5 py-1 text-[11px] font-bold text-amber-300">
+                            {result.discount_badge || `${discountPercent}% OFF`}
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-3 flex flex-wrap items-end gap-x-4 gap-y-2">
+                        <div>
+                          <p className="text-[10px] font-semibold uppercase tracking-[.12em] text-slate-500">
+                            Discounted price
+                          </p>
+                          <p className="mt-0.5 text-2xl font-bold tabular-nums tracking-tight text-emerald-300">
+                            {currency} {Number(discountedPrice || result.discounted_price || 0).toLocaleString()}
+                          </p>
+                        </div>
+                        {Number(originalPrice) > Number(discountedPrice || result.discounted_price || 0) && (
+                          <div>
+                            <p className="text-[10px] font-semibold uppercase tracking-[.12em] text-slate-500">
+                              Original price
+                            </p>
+                            <p className="mt-0.5 pb-1 text-sm tabular-nums text-slate-400 line-through">
+                              {currency} {Number(originalPrice).toLocaleString()}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-800/80 pt-3 text-[11px] text-slate-400">
+                      <span className="rounded-full border border-slate-700/80 bg-slate-900/60 px-2.5 py-1">
+                        CTA · <span className="font-semibold text-slate-200">{result.cta || "Shop Now"}</span>
+                      </span>
+                      {result.badge && (
+                        <span className="rounded-full border border-slate-700/80 bg-slate-900/60 px-2.5 py-1">
+                          Badge · <span className="font-semibold text-slate-200">{result.badge}</span>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <p className="mt-3 text-xs text-slate-400">
+                  Editing these fields changes the copy only — use Regenerate to rebuild the image.
+                </p>
+              </>
             )}
           </section>
         </div>
       </div>
+
+      <div
+        className={`fixed inset-x-0 bottom-0 z-40 border-t border-slate-800 bg-ink-950/95 px-4 pt-2.5 backdrop-blur ${
+          mobileTyping ? "hidden" : "lg:hidden"
+        }`}
+        style={{ paddingBottom: "calc(0.625rem + env(safe-area-inset-bottom))" }}
+      >
+        <div className="mx-auto max-w-xl">
+          <p className="mb-2 text-center text-[11px] font-medium text-slate-400" role="status" aria-live="polite">
+            {busy ? PROGRESS_STEPS[stepIndex] : readiness}
+          </p>
+          {busy && (
+            <div className="mb-2 h-1 overflow-hidden rounded-full bg-slate-800">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-teal-400 transition-all duration-700"
+                style={{ width: `${18 + stepIndex * 19}%` }}
+              />
+            </div>
+          )}
+          <div className="flex items-center gap-2">
+            {result && !busy && (
+              <button
+                type="button"
+                onClick={scrollToResult}
+                className={`${focusRing} inline-flex shrink-0 items-center justify-center rounded-xl border border-emerald-400/40 bg-emerald-400/10 px-3.5 py-3 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-400/20`}
+              >
+                View result
+              </button>
+            )}
+            {busy ? (
+              <button
+                type="button"
+                onClick={cancelGeneration}
+                className={`${focusRing} flex-1 rounded-xl border border-slate-700 bg-slate-800/80 px-4 py-3 text-sm font-bold text-slate-200 transition hover:bg-slate-700`}
+              >
+                Cancel request
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleGenerate}
+                className={`${focusRing} relative flex flex-1 items-center justify-center gap-2 overflow-hidden rounded-xl bg-gradient-to-r from-emerald-400 to-teal-500 px-4 py-3 text-sm font-bold text-slate-950 shadow-glow transition hover:brightness-110`}
+              >
+                <IconSpark className="h-4 w-4" />
+                Generate Ad
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
     </main>
+  );
+}
+
+function AddPhotoTile({ onClick, count, max }: { onClick: () => void; count: number; max: number }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={`Add more photos (${count} of ${max} selected)`}
+      title="Add more photos"
+      className={`${focusRing} group flex aspect-square flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-slate-600/80 bg-slate-900/35 px-1 text-center text-slate-400 transition hover:border-emerald-400/70 hover:bg-emerald-400/[0.07] hover:text-emerald-200`}
+    >
+      <span className="flex h-7 w-7 items-center justify-center rounded-full border border-slate-700 bg-slate-800/80 text-emerald-300 shadow-[0_0_18px_-8px_rgba(52,211,153,.8)] transition group-hover:scale-110 group-hover:border-emerald-400/50 group-hover:bg-emerald-400/10">
+        <IconPlus className="h-3.5 w-3.5" />
+      </span>
+      <span className="text-[10px] font-semibold leading-tight">Add more</span>
+      <span className="text-[9px] leading-none text-slate-500 transition group-hover:text-emerald-300/80">
+        {count}/{max}
+      </span>
+    </button>
+  );
+}
+
+function StyleArtifact({ kind }: { kind: StyleKey }) {
+  if (kind === "auto") {
+    return (
+      <svg viewBox="0 0 120 64" preserveAspectRatio="xMidYMid slice" className="h-full w-full" aria-hidden="true">
+        <defs>
+          <linearGradient id="artifact-auto" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#1e1b4b" />
+            <stop offset="42%" stopColor="#7c3aed" />
+            <stop offset="72%" stopColor="#db2777" />
+            <stop offset="100%" stopColor="#fb923c" />
+          </linearGradient>
+        </defs>
+        <rect width="120" height="64" fill="url(#artifact-auto)" />
+        <circle cx="92" cy="10" r="24" fill="rgba(255,255,255,.14)" />
+        <circle cx="18" cy="58" r="20" fill="rgba(255,255,255,.10)" />
+        <path d="M60 15l3.4 9.1 9.1 3.4-9.1 3.4L60 40l-3.4-9.1-9.1-3.4 9.1-3.4L60 15Z" fill="#fff" opacity=".95" />
+        <circle cx="88" cy="46" r="2" fill="#fff" opacity=".85" />
+        <circle cx="32" cy="17" r="1.6" fill="#fff" opacity=".7" />
+      </svg>
+    );
+  }
+
+  if (kind === "luxury") {
+    return (
+      <svg viewBox="0 0 120 64" preserveAspectRatio="xMidYMid slice" className="h-full w-full" aria-hidden="true">
+        <rect width="120" height="64" fill="#12100c" />
+        <rect x="8" y="7" width="104" height="50" fill="none" stroke="#d4af37" strokeOpacity=".65" strokeWidth="1.2" />
+        <rect x="13" y="12" width="94" height="40" fill="none" stroke="#d4af37" strokeOpacity=".28" strokeWidth=".8" />
+        <circle cx="60" cy="32" r="17" fill="rgba(212,175,55,.12)" />
+        <path d="M60 19l13 15-13 11-13-11 13-15Z" fill="#d4af37" opacity=".9" />
+        <path d="M60 24l8 10-8 7-8-7 8-10Z" fill="#12100c" opacity=".45" />
+      </svg>
+    );
+  }
+
+  if (kind === "festive") {
+    return (
+      <svg viewBox="0 0 120 64" preserveAspectRatio="xMidYMid slice" className="h-full w-full" aria-hidden="true">
+        <rect width="120" height="64" fill="#3b0a18" />
+        <circle cx="16" cy="10" r="26" fill="#f59e0b" opacity=".22" />
+        <circle cx="106" cy="56" r="28" fill="#ef4444" opacity=".32" />
+        <circle cx="94" cy="13" r="5" fill="#fbbf24" opacity=".9" />
+        <circle cx="26" cy="48" r="3.5" fill="#34d399" opacity=".9" />
+        <circle cx="76" cy="42" r="2" fill="#fbbf24" opacity=".8" />
+        <path d="M60 24l2 5.6 5.6 2-5.6 2L60 39l-2-5.4-5.6-2 5.6-2L60 24Z" fill="#fde68a" opacity=".95" />
+      </svg>
+    );
+  }
+
+  if (kind === "minimal") {
+    return (
+      <svg viewBox="0 0 120 64" preserveAspectRatio="xMidYMid slice" className="h-full w-full" aria-hidden="true">
+        <rect width="120" height="64" fill="#f1ede4" />
+        <rect x="8" y="8" width="104" height="48" fill="none" stroke="#3f3f46" strokeOpacity=".35" strokeWidth=".8" />
+        <circle cx="60" cy="32" r="13" fill="none" stroke="#3f3f46" strokeOpacity=".55" strokeWidth="1.2" />
+        <line x1="60" y1="25" x2="60" y2="39" stroke="#3f3f46" strokeOpacity=".5" strokeWidth="1" />
+        <line x1="53" y1="32" x2="67" y2="32" stroke="#3f3f46" strokeOpacity=".5" strokeWidth="1" />
+        <circle cx="96" cy="18" r="1.5" fill="#3f3f46" opacity=".35" />
+      </svg>
+    );
+  }
+
+  if (kind === "sale") {
+    return (
+      <svg viewBox="0 0 120 64" preserveAspectRatio="xMidYMid slice" className="h-full w-full" aria-hidden="true">
+        <rect width="120" height="64" fill="#b91c1c" />
+        <path d="M-8 48L128 14v18L-8 66Z" fill="#fde047" opacity=".92" />
+        <circle cx="60" cy="30" r="15" fill="#fff" opacity=".95" />
+        <text x="60" y="36" textAnchor="middle" fontSize="17" fontWeight="800" fill="#b91c1c">%</text>
+      </svg>
+    );
+  }
+
+  return (
+    <svg viewBox="0 0 120 64" preserveAspectRatio="xMidYMid slice" className="h-full w-full" aria-hidden="true">
+      <rect width="120" height="64" fill="#0d2a1b" />
+      <circle cx="90" cy="15" r="15" fill="#fde68a" opacity=".85" />
+      <path d="M0 46Q28 24 58 44T120 32V64H0Z" fill="#15803d" opacity=".85" />
+      <path d="M0 56Q34 40 68 53T120 47V64H0Z" fill="#166534" />
+      <path d="M24 48c8-12 16-12 24 0-8 2-16 2-24 0Z" fill="#22c55e" opacity=".5" />
+    </svg>
+  );
+}
+
+function SectionLabel({ step, title, hint }: { step: string; title: string; hint?: string }) {
+  return (
+    <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+      <p className="text-[11px] font-semibold uppercase tracking-[.16em] text-slate-300">
+        <span className="mr-2 font-mono text-emerald-400/90">{step}</span>
+        {title}
+      </p>
+      {hint && <span className="text-[10px] text-slate-400">{hint}</span>}
+    </div>
   );
 }
 
@@ -1111,21 +2054,33 @@ function CopyCard({
   title,
   copied,
   onCopy,
+  edited = false,
+  disabled = false,
   children,
 }: {
   title: string;
   copied: boolean;
   onCopy: () => void;
+  edited?: boolean;
+  disabled?: boolean;
   children: React.ReactNode;
 }) {
   return (
-    <div className="rounded-xl border border-slate-800 bg-slate-950/50 p-4">
+    <div className={subPanelClass}>
       <div className="mb-3 flex items-center justify-between gap-3">
-        <h3 className="text-xs font-semibold uppercase tracking-[.12em] text-slate-300">{title}</h3>
+        <div className="flex min-w-0 items-center gap-2">
+          <h3 className="truncate text-xs font-semibold uppercase tracking-[.12em] text-slate-300">{title}</h3>
+          {edited && (
+            <span className="shrink-0 rounded-full border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-amber-300">
+              Edited
+            </span>
+          )}
+        </div>
         <button
           type="button"
           onClick={onCopy}
-          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition ${
+          disabled={disabled}
+          className={`${focusRing} inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${
             copied
               ? "border-emerald-400/40 bg-emerald-400/15 text-emerald-300"
               : "border-slate-700 bg-slate-800/60 text-slate-300 hover:border-emerald-400/40"
