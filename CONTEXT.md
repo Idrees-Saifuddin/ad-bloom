@@ -20,6 +20,12 @@
 - **Environment**: Docker (CPU Runtime)
 - **Exposed Port**: `7860`
 
+### Configuration
+- **Backend**: `backend/.env.example` documents `GEMINI_API_KEY`, `U2NET_HOME`, and the expected `PORT`.
+- **Frontend**: `frontend/.env.example` documents `NEXT_PUBLIC_API_URL` for local and deployed API targets.
+- **Hugging Face Spaces**: store the real `GEMINI_API_KEY` as a Space Secret, never in tracked files.
+- **Ignored locally**: `.env`, `.env.local`, `node_modules/`, `.next/`, and generated output images.
+
 ---
 
 ## System Workflow & Data Pipeline

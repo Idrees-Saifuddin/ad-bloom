@@ -29,3 +29,19 @@
    npm install
    npm run dev
    ```
+
+## ⚙️ Configuration
+Configuration is documented directly in the sample env files so the team can copy them locally:
+
+| File | Setting | Used for |
+| --- | --- | --- |
+| `backend/.env.example` | `GEMINI_API_KEY` | Google Gemini copy/lifestyle generation via `google-genai` |
+| `backend/.env.example` | `U2NET_HOME` | Optional local cache path for the pre-downloaded `u2net` model |
+| `backend/.env.example` | `PORT` | Informational; Docker/HF Spaces uses port `7860` |
+| `frontend/.env.example` | `NEXT_PUBLIC_API_URL` | Browser-side backend URL (`http://localhost:7860` locally) |
+
+Setup notes:
+- Copy `backend/.env.example` to `backend/.env` and add your real API key locally only.
+- Copy `frontend/.env.example` to `frontend/.env.local`; point `NEXT_PUBLIC_API_URL` at the deployed Space when testing remotely.
+- On Hugging Face Spaces, set `GEMINI_API_KEY` under **Settings → Variables and secrets** as a Space Secret.
+- Never commit `.env`, `.env.local`, API keys, `node_modules/`, `.next/`, or generated images.
