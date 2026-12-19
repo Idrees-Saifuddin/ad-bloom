@@ -737,8 +737,12 @@ def run_ad_generation_pipeline(
             )
         display_name = str(identity.get("display_name") or product_name)
 
+        pricing = build_pricing(original_price, discounted_price, currency)
+
+        template_key = normalize_template_key(style, product_analysis)
+
         # AI Creative Director - develop advertising strategy before image generation
-        from .ai.creative_director import creative_director
+        from .ai.creative_director_func import creative_director
         director_output = creative_director(
             image_paths=[str(p) for p in original_paths],
             raw_description=raw_description,
@@ -749,11 +753,9 @@ def run_ad_generation_pipeline(
         # Build copy data guided by the Creative Director
         from .ai.services import build_creative_brief_from_director
         copy_data = build_creative_brief_from_director(
-            director_output, template_key, pricing
+            director_output, template_key, pricing, platform, language, raw_description
         )
         copy_data["discount_badge"] = str(pricing.get("discount_badge") or "")
-
-        template_key = normalize_template_key(style, product_analysis)
 
         lifestyle_img = None
         lifestyle_url = None
@@ -1003,7 +1005,7 @@ async def generate_ad(
     try:
         parsed_original = parse_price(original_price, "Original price")
         parsed_discounted = parse_price(discounted_price, "Discounted price")
-        build_pricing(parsed_original, parsed_discounted, currency)
+        pricing = build_pricing(parsed_original, parsed_discounted, currency)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

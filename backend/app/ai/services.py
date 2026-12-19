@@ -336,6 +336,9 @@ def build_creative_brief_from_director(
     director_output: CreativeDirectorOutput,
     template_key: str,
     pricing: Optional[Dict[str, Any]] = None,
+    platform: str = "instagram_square",
+    language: str = "en",
+    raw_description: str = "",
 ) -> Dict[str, Any]:
     """
     Convert Creative Director output into a rendering-ready copy/data dictionary.
@@ -343,7 +346,7 @@ def build_creative_brief_from_director(
     This bridges the Creative Director's structured brief with the existing
     rendering pipeline that expects copy-like dictionaries.
     """
-    from .services import generate_ai_ad_copy
+    from ..main import generate_ai_ad_copy
 
     # Extract the key elements from the creative brief
     strategy = director_output.advertising_strategy

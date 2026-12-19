@@ -6,11 +6,11 @@ from typing import Any, Dict, List, Optional
 
 from PIL import Image
 
-from app.ai.creative_director import CreativeDirectorOutput, CreativeBrief
-from app.ai.creative_director_func import creative_director
-from app.ai.services import build_creative_brief_from_director, generate_ai_ad_copy
-from app.templates import render_ad
-from app.validation import validate_rendered_ad
+from .creative_director import CreativeDirectorOutput, CreativeBrief
+from .creative_director_func import creative_director
+from .services import build_creative_brief_from_director, generate_ai_ad_copy
+from ..templates import render_ad
+from ..validation import validate_rendered_ad
 
 
 # Fixed set of distinct creative styles for variation generation
@@ -242,8 +242,7 @@ def generate_multi_variation_advertisements(
         # Render the advertisement using the template engine
         try:
             # Get the cutout - we use the first image path to get the cutout
-            from .main import _read_job  # just to get the structure, we'll use a different approach
-            from app.templates import render_ad
+            from ..templates import render_ad
             
             # We need the cutout image - let's construct it from the original paths concept
             # For now, we'll use a placeholder and note that in production

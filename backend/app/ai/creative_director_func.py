@@ -5,15 +5,15 @@ from typing import Any, Dict, List, Optional
 
 from PIL import Image
 
-from app.ai.creative_director import (
+from .creative_director import (
     ProductAnalysis,
     AdvertisingStrategy,
     CreativeBrief,
     CreativeDirectorOutput,
 )
-from app.ai.services import analyze_product
-from app.ai.identity import resolve_product_identity
-from app.imaging import refine_cutout, enhance_product_cutout, contrast_ratio
+from .services import analyze_product
+from ..identity import resolve_product_identity
+from ..imaging import refine_cutout, enhance_product_cutout, contrast_ratio
 
 
 def _extract_product_analysis(
@@ -43,19 +43,40 @@ def _extract_product_analysis(
 
     # Extract key features
     features = analysis.get("key_features")
-    key_features = features if isinstance(features, list) else None
+    if isinstance(features, str):
+        key_features = [features]
+    elif isinstance(features, list):
+        key_features = [str(f) for f in features]
+    else:
+        key_features = None
 
     # Extract visible text
     visible_text = analysis.get("visible_text")
+    if isinstance(visible_text, str):
+        visible_text = [visible_text]
+    elif isinstance(visible_text, list):
+        visible_text = [str(v) for v in visible_text]
+    else:
+        visible_text = None
 
     # Extract materials
     materials = analysis.get("materials")
+    if isinstance(materials, str):
+        materials = [materials]
+    elif isinstance(materials, list):
+        materials = [str(m) for m in materials]
+    else:
+        materials = None
 
     # Extract product type
     product_type = analysis.get("product_type")
 
     # Extract distinctive features
     distinctive = analysis.get("distinctive_features") or analysis.get("visual_notes")
+    if isinstance(distinctive, str):
+        distinctive = [distinctive]
+    elif not isinstance(distinctive, list):
+        distinctive = []
 
     # Build uncertainties list
     uncertainties = []
