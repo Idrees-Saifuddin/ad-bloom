@@ -894,6 +894,38 @@ export default function Home() {
     setStatusNotice("Stopped waiting for this preview. Your settings are unchanged.");
   };
 
+  const resetForm = () => {
+    setProductImages([]);
+    setReferenceImages([]);
+    setProductName("");
+    setRawDescription("");
+    setBrandName("");
+    setAccentColor("");
+    setProductScale(1);
+    setProductPosition("auto");
+    setHighRes(false);
+    setCustomWidth("1080");
+    setCustomHeight("1350");
+    setCurrency("PKR");
+    setOriginalPrice("");
+    setDiscountedPrice("");
+    setIsInteractive(false);
+    setStyle("auto");
+    setPlatform("instagram_square");
+    setLanguage("en");
+    setJobId(null);
+    setResult(null);
+    setHeadline("");
+    setCaption("");
+    setProfessionalDescription("");
+    setError(null);
+    setFieldErrors({});
+    setUploadNotice(null);
+    setStatusNotice(null);
+    urlsRef.current.clear();
+    runTokenRef.current += 1;
+  };
+
   const handleGenerate = async () => {
     const nextErrors: { images?: string; productName?: string } = {};
     if (!productImages.length) nextErrors.images = "Add at least one product photo before generating.";
@@ -1844,17 +1876,28 @@ export default function Home() {
                     />
                   </div>
                 )}
-                <button
-                  type="button"
-                  onClick={handleGenerate}
-                  disabled={busy}
-                  className={`${focusRing} group relative flex w-full items-center justify-center gap-2 overflow-hidden rounded-xl border border-emerald-300/40 bg-gradient-to-r from-emerald-400 via-emerald-300 to-teal-400 px-4 py-3 text-sm font-bold text-slate-950 shadow-[0_12px_32px_-14px_rgba(52,211,153,.65),inset_0_1px_0_rgba(255,255,255,.45)] transition duration-200 hover:brightness-110 active:scale-[.99] disabled:cursor-not-allowed disabled:opacity-60 disabled:active:scale-100`}
-                >
-                  <span className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/25 via-transparent to-transparent opacity-70" />
-                  {busy && <span className="absolute inset-0 animate-shimmer bg-gradient-to-r from-transparent via-white/45 to-transparent" />}
-                  <IconSpark className={`relative h-4 w-4 ${busy ? "animate-pulse" : "transition-transform duration-300 group-hover:rotate-12 group-hover:scale-110"}`} />
-                  <span className="relative tracking-tight">{busy ? "Generating…" : "Generate Ad"}</span>
-                </button>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={resetForm}
+                    disabled={busy}
+                    className={`${focusRing} group relative flex w-full items-center justify-center gap-2 overflow-hidden rounded-xl border border-slate-700/80 bg-slate-950/40 px-4 py-3 text-sm font-bold text-slate-300 transition hover:border-emerald-400/40 hover:text-white disabled:cursor-not-allowed disabled:opacity-60`}
+                  >
+                    <IconRefresh className="h-4 w-4 shrink-0" />
+                    <span className="relative tracking-tight">Start Fresh</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleGenerate}
+                    disabled={busy}
+                    className={`${focusRing} group relative flex w-full items-center justify-center gap-2 overflow-hidden rounded-xl border border-emerald-300/40 bg-gradient-to-r from-emerald-400 via-emerald-300 to-teal-400 px-4 py-3 text-sm font-bold text-slate-950 shadow-[0_12px_32px_-14px_rgba(52,211,153,.65),inset_0_1px_0_rgba(255,255,255,.45)] transition duration-200 hover:brightness-110 active:scale-[.99] disabled:cursor-not-allowed disabled:opacity-60 disabled:active:scale-100`}
+                  >
+                    <span className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/25 via-transparent to-transparent opacity-70" />
+                    {busy && <span className="absolute inset-0 animate-shimmer bg-gradient-to-r from-transparent via-white/45 to-transparent" />}
+                    <IconSpark className={`relative h-4 w-4 ${busy ? "animate-pulse" : "transition-transform duration-300 group-hover:rotate-12 group-hover:scale-110"}`} />
+                    <span className="relative tracking-tight">{busy ? "Generating…" : "Generate Ad"}</span>
+                  </button>
+                </div>
               </div>
             </div>
           </section>
