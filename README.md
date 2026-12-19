@@ -59,3 +59,13 @@ Setup notes:
 - Copy `frontend/.env.example` to `frontend/.env.local`; point `NEXT_PUBLIC_API_URL` at the deployed Space when testing remotely.
 - On Hugging Face Spaces, set provider keys (e.g. `GEMINI_API_KEY`) under **Settings → Variables and secrets** as Space Secrets.
 - Never commit `.env`, `.env.local`, API keys, `node_modules/`, `.next/`, or generated images.
+
+### Large model file
+
+The `backend/.u2net/u2net.onnx` model used by `rembg` is ~168 MB, which exceeds GitHub's 100 MB file limit. Two options are available:
+
+1. **Ignore it locally** – add `backend/.u2net/` to `.gitignore` (recommended). The model will still be used at runtime because the Dockerfile and the Python code reference that path.
+
+2. **Use Git LFS** – if you want the model to be part of the repo, enable Git LFS (`git lfs track "backend/.u2net/u2net.onnx"`) and push using LFS. This requires LFS setup on the repository.
+
+For most users, option 1 is simpler and keeps the repo size small.
