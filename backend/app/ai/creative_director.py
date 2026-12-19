@@ -41,8 +41,32 @@ class ProductAnalysis(BaseModel):
         None, description="What the AI is uncertain about"
     )
 
+    # AI output is loosely typed: accept a lone string where a list is expected
+    # (e.g. distinctive_features falling back to the prose `visual_notes`)...
+    @validator(
+        "main_colors", "materials", "key_features", "visible_text",
+        "distinctive_features", "uncertainties", pre=True,
+    )
+    def coerce_str_to_list(cls, v):
+        if isinstance(v, str):
+            return [v.strip()] if v.strip() else None
+        return v
+
+    # ...and a list where a single string is expected.
+    @validator(
+        "product_type", "brand", "shape_characteristics",
+        "target_audience_guess", "product_subcategory", pre=True,
+    )
+    def coerce_list_to_str(cls, v):
+        if isinstance(v, list):
+            joined = ", ".join(str(x) for x in v if x)
+            return joined or None
+        return v
+
     @validator("main_colors", pre=True)
     def normalize_colors(cls, v):
+        if isinstance(v, str):
+            v = [v]
         if isinstance(v, list):
             return [c.lstrip("#") for c in v if c and isinstance(c, str)]
         return v

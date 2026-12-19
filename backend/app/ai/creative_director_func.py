@@ -12,7 +12,7 @@ from app.ai.creative_director import (
     CreativeDirectorOutput,
 )
 from app.ai.services import analyze_product
-from app.ai.identity import resolve_product_identity
+from app.identity import resolve_product_identity
 from app.imaging import refine_cutout, enhance_product_cutout, contrast_ratio
 
 
@@ -234,21 +234,25 @@ def _determine_headline(
         "bag": "CARRY STYLE",
     }
 
+    def max_words(text: str, n: int = 6) -> str:
+        # Headlines are capped at 6 *words* (see AdvertisingStrategy), not characters
+        return " ".join(text.split()[:n])
+
     # Simple headline generation based on product type and brand
     if brand and product_type:
         # If we have both brand and type, create a brand + type headline
         type_key = product_type.split()[0] if product_type.split() else "PRODUCT"
-        return f"{brand.upper()} {type_descriptors.get(type_key, 'ESSENTIAL')}"
+        return max_words(f"{brand.upper()} {type_descriptors.get(type_key, 'ESSENTIAL')}")
     elif brand:
-        return brand.upper()[:6]
+        return max_words(brand.upper())
     elif product_type:
-        return type_descriptors.get(product_type.split()[0] if product_type.split() else "PRODUCT", "ESSENTIAL")[:6]
+        return type_descriptors.get(product_type.split()[0] if product_type.split() else "PRODUCT", "ESSENTIAL")
     else:
         # Fallback: use product features if available
         if product_analysis.key_features:
             feature = product_analysis.key_features[0]
-            return feature.upper()[:6]
-        return "DISCOVER MORE"[:6]
+            return max_words(feature.upper())
+        return "DISCOVER MORE"
 
 
 def _determine_cta(style: str, pricing_available: bool) -> str:
@@ -335,7 +339,7 @@ def creative_director(
         recommended_formats=[platform],
         creative_variations=f"{recommended_style} with distinct visual directions",
         product_preservation_requirements=preservation,
-        confidence_and_uncertainties=product_analysis.uncertainties
+        confidence_and_uncertainties="; ".join(product_analysis.uncertainties or [])
         or "Product analysis based on available images; brand and feature certainty varies.",
     )
 

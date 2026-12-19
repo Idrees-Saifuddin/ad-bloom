@@ -738,7 +738,7 @@ def run_ad_generation_pipeline(
         display_name = str(identity.get("display_name") or product_name)
 
         # AI Creative Director - develop advertising strategy before image generation
-        from .ai.creative_director import creative_director
+        from .ai.creative_director_func import creative_director
         director_output = creative_director(
             image_paths=[str(p) for p in original_paths],
             raw_description=raw_description,
@@ -746,14 +746,22 @@ def run_ad_generation_pipeline(
             language=language,
         )
 
+        template_key = normalize_template_key(style, product_analysis)
+        pricing = build_pricing(original_price, discounted_price, currency)
+
         # Build copy data guided by the Creative Director
         from .ai.services import build_creative_brief_from_director
         copy_data = build_creative_brief_from_director(
-            director_output, template_key, pricing
+            director_output,
+            template_key,
+            pricing,
+            platform=platform,
+            language=language,
+            raw_description=raw_description,
+            display_name=display_name,
+            product_identity=identity,
         )
         copy_data["discount_badge"] = str(pricing.get("discount_badge") or "")
-
-        template_key = normalize_template_key(style, product_analysis)
 
         lifestyle_img = None
         lifestyle_url = None
