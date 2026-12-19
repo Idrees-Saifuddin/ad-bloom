@@ -736,9 +736,10 @@ def run_ad_generation_pipeline(
                 identity.get("authoritative_brand"),
             )
         display_name = str(identity.get("display_name") or product_name)
+        pricing = build_pricing(original_price, discounted_price, currency)
 
         # AI Creative Director - develop advertising strategy before image generation
-        from .ai.creative_director import creative_director
+        from .ai.creative_director_func import creative_director
         director_output = creative_director(
             image_paths=[str(p) for p in original_paths],
             raw_description=raw_description,
@@ -746,14 +747,29 @@ def run_ad_generation_pipeline(
             language=language,
         )
 
-        # Build copy data guided by the Creative Director
-        from .ai.services import build_creative_brief_from_director
-        copy_data = build_creative_brief_from_director(
-            director_output, template_key, pricing
+        template_key = normalize_template_key(style, product_analysis)
+
+        # Build copy data (with local fallback) and fold in director strategy hints
+        copy_data = generate_ai_ad_copy(
+            display_name=display_name,
+            template_key=template_key,
+            platform=platform,
+            language=language,
+            raw_description=raw_description,
+            product_analysis=product_analysis,
+            pricing=pricing,
+            is_interactive=is_interactive,
+            product_identity=identity,
         )
         copy_data["discount_badge"] = str(pricing.get("discount_badge") or "")
-
-        template_key = normalize_template_key(style, product_analysis)
+        copy_data.setdefault(
+            "headline",
+            director_output.advertising_strategy.recommended_headline,
+        )
+        copy_data.setdefault(
+            "cta",
+            director_output.advertising_strategy.cta_recommendation,
+        )
 
         lifestyle_img = None
         lifestyle_url = None

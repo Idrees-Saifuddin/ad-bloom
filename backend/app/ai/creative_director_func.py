@@ -12,7 +12,7 @@ from app.ai.creative_director import (
     CreativeDirectorOutput,
 )
 from app.ai.services import analyze_product
-from app.ai.identity import resolve_product_identity
+from ..identity import resolve_product_identity
 from app.imaging import refine_cutout, enhance_product_cutout, contrast_ratio
 
 
@@ -335,8 +335,9 @@ def creative_director(
         recommended_formats=[platform],
         creative_variations=f"{recommended_style} with distinct visual directions",
         product_preservation_requirements=preservation,
-        confidence_and_uncertainties=product_analysis.uncertainties
-        or "Product analysis based on available images; brand and feature certainty varies.",
+        confidence_and_uncertainties="; ".join(product_analysis.uncertainties)
+        if product_analysis.uncertainties
+        else "Product analysis based on available images; brand and feature certainty varies.",
     )
 
     # Build the product analysis
