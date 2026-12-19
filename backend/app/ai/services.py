@@ -8,6 +8,7 @@ from PIL import Image, ImageOps
 
 from .config import TASK_REGISTRY
 from .pool import get_pool
+from .creative_director import CreativeDirectorOutput
 
 
 def build_copy_prompt(
@@ -307,3 +308,87 @@ def generate_lifestyle_image(prompt: str, size: Optional[str] = None) -> Optiona
     if isinstance(result, dict) and result.get("bytes"):
         return bytes(result["bytes"])
     return None
+
+def generate_creative_direction(
+    image_paths: List[str],
+    raw_description: str = "",
+    platform: str = "instagram_square",
+    language: str = "en",
+) -> CreativeDirectorOutput:
+    """
+    Generate AI Creative Director analysis - the intelligent advertising art director.
+
+    This analyzes the product and develops a complete creative strategy
+    before any image generation occurs.
+
+    Returns a CreativeDirectorOutput with product analysis and advertising strategy.
+    """
+    from .creative_director_func import creative_director
+    return creative_director(
+        image_paths=image_paths,
+        raw_description=raw_description,
+        platform=platform,
+        language=language,
+    )
+
+
+def build_creative_brief_from_director(
+    director_output: CreativeDirectorOutput,
+    template_key: str,
+    pricing: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Convert Creative Director output into a rendering-ready copy/data dictionary.
+
+    This bridges the Creative Director's structured brief with the existing
+    rendering pipeline that expects copy-like dictionaries.
+    """
+    from .services import generate_ai_ad_copy
+
+    # Extract the key elements from the creative brief
+    strategy = director_output.advertising_strategy
+    brief = director_output.creative_brief
+    pa = brief.product_analysis
+
+    # Build a display name from the product analysis
+    display_name = pa.brand or "Premium Product"
+
+    # Build copy data using the existing AI copy generator, but guided by the director
+    copy_data = generate_ai_ad_copy(
+        display_name=display_name,
+        template_key=template_key,
+        platform=platform,
+        language=language,
+        raw_description=raw_description,
+        product_analysis=brief.product_analysis,
+        pricing=pricing,
+        is_interactive=False,
+    )
+
+    # Infuse the creative director's strategic elements into the copy
+    # Override with director-recommended values where copy generation is weak
+    if not copy_data.get("headline") or copy_data["headline"] == f"Discover {display_name}":
+        copy_data["headline"] = director_output.creative_brief.advertising_strategy.recommended_headline
+
+    if not copy_data.get("supporting_text"):
+        copy_data["supporting_text"] = director_output.advertising_strategy.supporting_copy
+
+    if not copy_data.get("cta"):
+        copy_data["cta"] = director_output.advertising_strategy.cta_recommendation
+
+    # Add strategic metadata that the rendering pipeline can use
+    copy_data["_creative_director"] = {
+        "style": director_output.advertising_strategy.recommended_style,
+        "visual_mood": director_output.advertising_strategy.visual_mood,
+        "color_palette": director_output.advertising_strategy.color_palette,
+        "composition_direction": director_output.advertising_strategy.composition_direction,
+        "typography_direction": director_output.advertising_strategy.typography_direction,
+        "headline": director_output.advertising_strategy.recommended_headline,
+        "supporting_text": director_output.advertising_strategy.supporting_copy,
+        "cta": director_output.advertising_strategy.cta_recommendation,
+        "confidence_score": director_output.confidence_score,
+        "uncertainties": director_output.uncertainties,
+        "product_preservation": director_output.advertising_strategy.product_preservation_requirements,
+    }
+
+    return copy_data
