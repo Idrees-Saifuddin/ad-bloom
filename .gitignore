@@ -30,3 +30,4 @@ frontend/out/
 # Generated outputs
 backend/static/outputs/*
 !backend/static/outputs/.gitkeep
+backend/.u2net/

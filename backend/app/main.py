@@ -1,352 +1,930 @@
-import os
 import io
-import uuid
 import json
-import re
 import logging
+import os
+import re
+import threading
+import time
+import uuid
 from pathlib import Path
-from typing import Dict, Any, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import FastAPI, UploadFile, File, Form, BackgroundTasks, HTTPException, status
+from dotenv import load_dotenv
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from PIL import Image
 from pydantic import BaseModel
-from dotenv import load_dotenv
+from rembg import new_session, remove
 
-from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageEnhance
-from rembg import remove, new_session
+BASE_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(BASE_DIR / ".env")
 
-from .ai.services import generate_ad_copy
+_u2net_home = os.getenv("U2NET_HOME", ".u2net")
+if not os.path.isabs(_u2net_home):
+    _u2net_home = str((BASE_DIR / _u2net_home).resolve())
+os.environ["U2NET_HOME"] = _u2net_home
+
 from .ai.config import resolve_providers
 from .ai.pool import get_pool
+from .ai.services import (
+    analyze_product,
+    build_lifestyle_prompt,
+    generate_ad_copy,
+    generate_lifestyle_image,
+)
+from .identity import resolve_product_identity, sanitize_copy_identity
+from .imaging import enhance_product_cutout, refine_cutout
+from .offers import build_pricing, parse_price
+from .preprocess import preprocess_image
+from .templates import (
+    TEMPLATE_ALIASES,
+    TEMPLATE_DEFINITIONS,
+    TEMPLATE_KEYS,
+    normalize_template_key,
+    render_ad,
+)
+from .validation import validate_export_image, validate_rendered_ad
 
-# Load environment variables
-load_dotenv()
-
-# Setup logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("ad_bloom")
 
-# Initialize FastAPI App
 app = FastAPI(
     title="Ad Bloom API",
-    description="AI-powered Product Photo-to-Ad Generator",
-    version="1.0.0"
+    description="AI-powered Product Photo-to-Ad Generator with a professional template studio",
+    version="2.0.0",
 )
 
-# Enable CORS for all origins
+
+def _cors_origins() -> List[str]:
+    raw = os.getenv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000")
+    if raw.strip() == "*":
+        return ["*"]
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=_cors_origins(),
+    allow_origin_regex=os.getenv("CORS_ORIGIN_REGEX") or r"https://[a-zA-Z0-9.-]+\.hf\.space",
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# Setup directories
-BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
 OUTPUT_DIR = STATIC_DIR / "outputs"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-
-# Mount /static directory to serve generated images
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
-# In-memory storage for jobs
 JOBS: Dict[str, Dict[str, Any]] = {}
+JOBS_LOCK = threading.Lock()
 
-# Initialize rembg session once for fast inference
-REMBG_SESSION = new_session("u2net")
+REMBG_MODEL = os.getenv("REMBG_MODEL", "u2netp")
+REMBG_SESSION = new_session(REMBG_MODEL)
+
+MAX_PRODUCT_IMAGES = 4
+MAX_REFERENCE_IMAGES = 4
+MAX_UPLOAD_MB = float(os.getenv("MAX_UPLOAD_MB", "10"))
+MAX_UPLOAD_BYTES = int(MAX_UPLOAD_MB * 1024 * 1024)
+JOB_TTL_SECONDS = int(float(os.getenv("JOB_TTL_SECONDS", "86400")))
+MAX_JOBS = int(os.getenv("MAX_JOBS", "200"))
+
+ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/jpg", "image/png", "image/webp"}
+LANGUAGES = {"en", "ur", "bilingual"}
+VALID_STYLE_INPUTS = set(TEMPLATE_KEYS) | set(TEMPLATE_ALIASES.keys())
+PRODUCT_POSITIONS = {"auto", "center", "top", "bottom", "left", "right"}
+
+PLATFORM_SPECS: Dict[str, Tuple[int, int, str]] = {
+    "instagram_square": (1080, 1080, "1:1"),
+    "instagram_post": (1080, 1080, "1:1"),
+    "instagram_portrait": (1080, 1350, "4:5"),
+    "instagram_story": (1080, 1920, "9:16"),
+    "facebook_feed": (1200, 1500, "4:5"),
+    "facebook_ad": (1200, 628, "1.91:1"),
+    "ecommerce": (1080, 1080, "1:1"),
+    "daraz_listing": (1080, 1080, "1:1"),
+    "custom": (1080, 1080, "custom"),
+}
+PLATFORMS = set(PLATFORM_SPECS.keys())
+CUSTOM_MIN_DIM = 400
+CUSTOM_MAX_DIM = 2400
+MAX_HIGH_RES_DIM = 4096
+MAX_EXPORT_PIXELS = 4096 * 4096
 
 
-# Pydantic Schemas
 class GenerateResponse(BaseModel):
     job_id: str
     status: str
+
+
+class ValidationCheckResponse(BaseModel):
+    id: str
+    label: str
+    status: str
+    detail: str
+
+
+class ValidationResponse(BaseModel):
+    passed: bool
+    score: int
+    checks: List[ValidationCheckResponse] = []
+    warnings: List[str] = []
+    errors: List[str] = []
+
+
+class ExportResponse(BaseModel):
+    format: str
+    label: str
+    url: str
+    width: int
+    height: int
+    mime_type: str
+
+
+class IdentityResponse(BaseModel):
+    authoritative_brand: Optional[str] = None
+    brand_source: Optional[str] = None
+    display_name: Optional[str] = None
+    brand_conflict_detected: bool = False
+    conflict_terms: List[str] = []
+    visible_text: Optional[Any] = None
+
 
 class JobStatusResponse(BaseModel):
     status: str
     original_url: Optional[str] = None
     cutout_url: Optional[str] = None
     ad_url: Optional[str] = None
+    ad_jpeg_url: Optional[str] = None
+    high_res_url: Optional[str] = None
+    high_res_jpeg_url: Optional[str] = None
+    lifestyle_url: Optional[str] = None
+    exports: Optional[List[ExportResponse]] = None
     headline: Optional[str] = None
+    supporting_text: Optional[str] = None
     caption: Optional[str] = None
+    professional_description: Optional[str] = None
+    key_selling_points: Optional[List[str]] = None
     hashtags: Optional[List[str]] = None
+    seo_keywords: Optional[List[str]] = None
     cta: Optional[str] = None
     badge: Optional[str] = None
+    discount_badge: Optional[str] = None
+    original_price: Optional[float] = None
+    discounted_price: Optional[float] = None
+    currency: Optional[str] = None
+    template: Optional[str] = None
+    template_label: Optional[str] = None
+    mode: Optional[str] = None
+    width: Optional[int] = None
+    height: Optional[int] = None
+    validation: Optional[ValidationResponse] = None
+    identity: Optional[IdentityResponse] = None
+    warnings: Optional[List[str]] = None
     error: Optional[str] = None
 
 
-# Helper: AI Copy Generation (routed through the AI Provider Pool)
-def generate_ai_ad_copy(product_name: str, style: str, platform: str, language: str) -> Dict[str, Any]:
-    copy_data = generate_ad_copy(product_name, style, platform, language) or {}
-    if copy_data:
-        return {
-            "headline": copy_data.get("headline", f"Discover {product_name}"),
-            "caption": copy_data.get("caption", f"Elevate your experience with {product_name}. Crafted for quality and elegance."),
-            "hashtags": copy_data.get("hashtags", ["#Product", "#ShopNow", "#Trending", "#AdBloom"]),
-            "cta": copy_data.get("cta", "Shop Now"),
-            "badge": copy_data.get("badge", f"{style.upper()} COLLECTION"),
-        }
+def _job_file(job_id: str) -> Path:
+    return OUTPUT_DIR / f"{job_id}.json"
 
-    # Fallback default ad copy generator (local, no API call)
 
-def lifestyle_image_endpoint(product_name: str, style: str, platform: str, language: str) -> Dict[str, Any]:
-    """
-    Returns a placeholder image URL for a lifestyle scene.
-    In a full implementation this would call Gemini multimodal generation
-    to create a realistic human‑model scene (wearing apparel/accessories
-    or using laptops/books). For now a static placeholder is returned
-    so the frontend can display an image while the Gemini integration
-    is wired up.
-    """
-    # Placeholder – replace with real Gemini image generation when ready
-    return {"image_url": "/static/placeholder-lifestyle.jpg"}
+def _is_valid_job_id(job_id: str) -> bool:
+    return bool(re.fullmatch(r"[0-9a-fA-F-]{36}", job_id or ""))
 
-    style_badges = {
-        "auto": "FEATURED SELECTION",
-        "luxury": "EXCLUSIVE EDITION",
-        "festive": "FESTIVE SPECIAL",
-        "minimal": "ESSENTIAL COLLECTION",
-        "sale": "LIMITED TIME OFFER",
-        "outdoor": "FRESH ARRIVAL"
-    }
 
-    style_headlines = {
-        "auto": f"Discover {product_name}",
-        "luxury": f"Unmatched Elegance: {product_name}",
-        "festive": f"Celebrate in Style with {product_name}",
-        "minimal": f"Pure Simplicity. {product_name}",
-        "sale": f"Huge Savings on {product_name}",
-        "outdoor": f"Explore More with {product_name}"
-    }
+def _write_job(job_id: str, job: Dict[str, Any]) -> None:
+    with JOBS_LOCK:
+        JOBS[job_id] = job
+    try:
+        _job_file(job_id).write_text(json.dumps(job, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        logger.exception("Could not persist job state for %s", job_id)
 
-    style_hashtag = "#Featured" if style_key == "auto" else f"#{style.strip().capitalize()}Style"
 
+def _read_job(job_id: str) -> Optional[Dict[str, Any]]:
+    if not _is_valid_job_id(job_id):
+        return None
+    with JOBS_LOCK:
+        job = JOBS.get(job_id)
+    if job is not None:
+        return job
+    path = _job_file(job_id)
+    if not path.exists():
+        return None
+    try:
+        content = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        logger.warning("Could not read persisted job %s", job_id)
+        return None
+    if not isinstance(content, dict):
+        return None
+    with JOBS_LOCK:
+        JOBS[job_id] = content
+    return content
+
+
+def _base_job(status_value: str, original_url: str, created_at: Optional[float] = None) -> Dict[str, Any]:
     return {
-        "headline": style_headlines.get(style_key, f"Introducing {product_name}"),
-        "caption": f"Experience superior quality and design with {product_name}. Perfect for modern lifestyles and crafted to impress.",
-        "hashtags": [f"#{product_name.replace(' ', '')}", style_hashtag, "#ShopOnline", "#AdBloom", "#MustHave"],
-        "cta": "Get 30% Off Today" if style_key == "sale" else "Shop Now",
-        "badge": style_badges.get(style_key, "SPECIAL SELECTION")
+        "status": status_value,
+        "original_url": original_url,
+        "cutout_url": None,
+        "ad_url": None,
+        "ad_jpeg_url": None,
+        "high_res_url": None,
+        "high_res_jpeg_url": None,
+        "lifestyle_url": None,
+        "exports": None,
+        "headline": None,
+        "supporting_text": None,
+        "caption": None,
+        "professional_description": None,
+        "key_selling_points": None,
+        "hashtags": None,
+        "seo_keywords": None,
+        "cta": None,
+        "badge": None,
+        "discount_badge": None,
+        "original_price": None,
+        "discounted_price": None,
+        "currency": None,
+        "template": None,
+        "template_label": None,
+        "mode": None,
+        "width": None,
+        "height": None,
+        "validation": None,
+        "identity": None,
+        "warnings": None,
+        "error": None,
+        "created_at": created_at or time.time(),
     }
 
 
-# Helper: Canvas Composition with Pillow
-def compose_ad_image(cutout_img: Image.Image, product_name: str, style: str, platform: str, badge_text: str, headline_text: str) -> Image.Image:
-    """
-    Synthesizes background design, applies shadow effects, and overlays product cutout with typography.
-    """
-    # Canvas Sizing
-    if platform == "instagram_story":
-        width, height = 1080, 1920
-    else:
-        width, height = 1080, 1080
+def _cleanup_expired_jobs() -> None:
+    now = time.time()
+    with JOBS_LOCK:
+        expired = [
+            job_id
+            for job_id, job in JOBS.items()
+            if now - float(job.get("created_at") or now) > JOB_TTL_SECONDS
+        ]
+        for job_id in expired:
+            JOBS.pop(job_id, None)
+    for job_id in expired:
+        for path in OUTPUT_DIR.glob(f"{job_id}*"):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+    for path in OUTPUT_DIR.iterdir():
+        if not path.is_file() or path.name == ".gitkeep":
+            continue
+        try:
+            if now - path.stat().st_mtime > JOB_TTL_SECONDS:
+                path.unlink(missing_ok=True)
+        except OSError:
+            pass
 
-    # Color Schemes based on style
-    palettes = {
-        "luxury": {
-            "bg_top": (20, 20, 25),
-            "bg_bottom": (45, 38, 28),
-            "accent": (212, 175, 55),
-            "text": (255, 255, 255),
-            "badge_bg": (212, 175, 55),
-            "badge_fg": (0, 0, 0)
-        },
-        "festive": {
-            "bg_top": (120, 15, 30),
-            "bg_bottom": (50, 5, 15),
-            "accent": (255, 215, 0),
-            "text": (255, 255, 255),
-            "badge_bg": (255, 215, 0),
-            "badge_fg": (120, 15, 30)
-        },
-        "minimal": {
-            "bg_top": (245, 243, 238),
-            "bg_bottom": (230, 226, 218),
-            "accent": (60, 60, 60),
-            "text": (30, 30, 30),
-            "badge_bg": (40, 40, 40),
-            "badge_fg": (255, 255, 255)
-        },
-        "sale": {
-            "bg_top": (220, 38, 38),
-            "bg_bottom": (153, 27, 27),
-            "accent": (254, 240, 138),
-            "text": (255, 255, 255),
-            "badge_bg": (254, 240, 138),
-            "badge_fg": (153, 27, 27)
-        },
-        "outdoor": {
-            "bg_top": (30, 81, 40),
-            "bg_bottom": (15, 45, 22),
-            "accent": (234, 179, 8),
-            "text": (255, 255, 255),
-            "badge_bg": (234, 179, 8),
-            "badge_fg": (20, 50, 25)
+
+def _prune_finished_jobs(keep: int) -> None:
+    with JOBS_LOCK:
+        if len(JOBS) < keep:
+            return
+        finished = sorted(
+            (
+                (float(job.get("created_at") or 0), job_id)
+                for job_id, job in JOBS.items()
+                if job.get("status") != "processing"
+            ),
+            key=lambda item: item[0],
+        )
+        for _, job_id in finished[: max(1, len(JOBS) - keep + 1)]:
+            JOBS.pop(job_id, None)
+
+
+async def _read_validated_image(upload: UploadFile, label: str) -> Image.Image:
+    content_type = (upload.content_type or "").lower()
+    if content_type and content_type not in ALLOWED_IMAGE_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"{label} must be a PNG, JPG, or WEBP image.",
+        )
+    data = await upload.read(MAX_UPLOAD_BYTES + 1)
+    if not data:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"{label} is empty.",
+        )
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"{label} exceeds the {MAX_UPLOAD_MB:g} MB limit.",
+        )
+    try:
+        with Image.open(io.BytesIO(data)) as probe:
+            probe.verify()
+        with Image.open(io.BytesIO(data)) as image:
+            return preprocess_image(image, max_size=2048)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"{label} is not a valid image.",
+        ) from exc
+
+
+def _parse_bool(value: Any) -> bool:
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _normalize_text_list(value: Any, fallback: List[str]) -> List[str]:
+    if isinstance(value, list):
+        cleaned = [str(item).strip() for item in value if str(item).strip()]
+        if cleaned:
+            return cleaned
+    return fallback
+
+
+def _normalize_hashtags(value: Any, fallback: List[str]) -> List[str]:
+    items = _normalize_text_list(value, fallback)
+    normalized: List[str] = []
+    for item in items:
+        cleaned = re.sub(r"\s+", "_", str(item).strip()).lstrip("#").strip("_")
+        if cleaned:
+            tag = f"#{cleaned}"
+            if tag not in normalized:
+                normalized.append(tag)
+    return normalized[:15]
+
+
+def _template_badge(template_key: str) -> str:
+    return {
+        "luxury": "EXCLUSIVE EDITION",
+        "premium_studio": "SIGNATURE QUALITY",
+        "minimalist": "ESSENTIAL COLLECTION",
+        "ecommerce": "BEST SELLER",
+        "bold_promo": "LIMITED TIME OFFER",
+        "seasonal": "SEASONAL SPECIAL",
+        "social": "TRENDING NOW",
+        "lifestyle": "FRESH ARRIVAL",
+    }.get(template_key, "PREMIUM QUALITY")
+
+
+def _template_tagline(template_key: str, has_discount: bool) -> str:
+    return {
+        "luxury": "Timeless Elegance",
+        "premium_studio": "Designed to Stand Out",
+        "minimalist": "Less, But Better",
+        "ecommerce": "Shop with Confidence",
+        "bold_promo": "Limited-Time Deal" if has_discount else "Grab Yours Today",
+        "seasonal": "A Gift to Remember",
+        "social": "Upgrade Your Everyday",
+        "lifestyle": "Made for Every Moment",
+    }.get(template_key, "Quality You Can See")
+
+
+def _fallback_copy(
+    display_name: str,
+    template_key: str,
+    language: str,
+    raw_description: str,
+    product_analysis: Optional[Dict[str, Any]],
+    pricing: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    analysis = product_analysis if isinstance(product_analysis, dict) else {}
+    features = analysis.get("key_features") if isinstance(analysis.get("key_features"), list) else []
+    suggested_keywords = (
+        analysis.get("suggested_keywords")
+        if isinstance(analysis.get("suggested_keywords"), list)
+        else []
+    )
+    selling_points = [str(feature).strip() for feature in features[:3] if str(feature).strip()]
+    description_details = raw_description.strip()
+    if not description_details:
+        description_details = (
+            ", ".join(selling_points)
+            if selling_points
+            else "crafted with attention to quality, comfort, and everyday style"
+        )
+    has_discount = bool(pricing and pricing.get("discount_badge"))
+    badge = _template_badge(template_key)
+    tagline = _template_tagline(template_key, has_discount)
+    hashtags = ["#Product", "#ShopNow", "#Trending", "#Quality", "#AdBloom"]
+    keywords = list(
+        dict.fromkeys(
+            [
+                display_name,
+                *suggested_keywords,
+                f"buy {display_name} online",
+                f"{display_name} price",
+            ]
+        )
+    )
+    keywords = [str(item).strip() for item in keywords if str(item).strip()][:12]
+
+    english = {
+        "headline": f"Discover {display_name}",
+        "supporting_text": tagline,
+        "caption": (
+            f"Elevate your experience with {display_name}. {description_details[:140].strip('. ')}. "
+            "Crafted for quality and elegance."
+        ),
+        "professional_description": (
+            f"{display_name} is designed to stand out. Featuring {description_details}, "
+            "it delivers dependable quality, refined style, and everyday versatility. "
+            "A smart choice for customers who value premium presentation and lasting performance."
+        ),
+        "key_selling_points": selling_points,
+        "hashtags": hashtags,
+        "seo_keywords": keywords,
+        "cta": "Shop Now",
+        "badge": badge,
+    }
+    if language == "en":
+        return english
+
+    urdu_line = f"{display_name} — بہترین معیار اور شاندار ڈیزائن، ابھی دستیاب ہے۔"
+    urdu_description = (
+        f"{display_name} اعلیٰ معیار اور جدید ڈیزائن کے ساتھ تیار کیا گیا ہے۔ "
+        "یہ روزمرہ استعمال کے لیے مضبوط، خوبصورت اور بھروسے مند انتخاب ہے۔"
+    )
+    if language == "ur":
+        return {
+            "headline": f"دریافت کریں {display_name}",
+            "supporting_text": "بہترین معیار، منفرد انداز",
+            "caption": f"{urdu_line} بہترین خصوصیات اور منفرد انداز کے ساتھ ابھی آرڈر کریں۔",
+            "professional_description": urdu_description,
+            "key_selling_points": selling_points,
+            "hashtags": [*hashtags, "#پاکستان", "#آنلائن_شاپنگ"],
+            "seo_keywords": [*keywords, f"{display_name} قیمت", f"{display_name} خریدیں"],
+            "cta": "ابھی خریدیں",
+            "badge": badge,
         }
+    return {
+        "headline": english["headline"],
+        "supporting_text": f"{tagline} / ہر لمحے کے لیے",
+        "caption": f"{english['caption']}\n\n{urdu_line}",
+        "professional_description": f"{english['professional_description']}\n\n{urdu_description}",
+        "key_selling_points": selling_points,
+        "hashtags": [*hashtags, "#پاکستان"],
+        "seo_keywords": [*keywords, f"{display_name} قیمت"],
+        "cta": "Shop Now / ابھی خریدیں",
+        "badge": badge,
     }
 
-    theme_key = style.strip().lower()
-    if theme_key == "auto":
-        theme_key = "luxury"
-    theme = palettes.get(theme_key, palettes["luxury"])
 
-    # Build Vertical Linear Gradient Canvas
-    base = Image.new("RGB", (width, height), theme["bg_top"])
-    draw = ImageDraw.Draw(base)
-
-    for y in range(height):
-        r = int(theme["bg_top"][0] + (theme["bg_bottom"][0] - theme["bg_top"][0]) * (y / height))
-        g = int(theme["bg_top"][1] + (theme["bg_bottom"][1] - theme["bg_top"][1]) * (y / height))
-        b = int(theme["bg_top"][2] + (theme["bg_bottom"][2] - theme["bg_top"][2]) * (y / height))
-        draw.line([(0, y), (width, y)], fill=(r, g, b))
-
-    # Add subtle graphic aesthetic shapes/accents
-    accent_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    accent_draw = ImageDraw.Draw(accent_layer)
-    accent_color = theme["accent"] + (35,) # 35 opacity
-
-    if theme_key in ["luxury", "minimal"]:
-        # Frame border
-        accent_draw.rectangle([40, 40, width - 40, height - 40], outline=accent_color, width=4)
-    elif theme_key == "festive":
-        # Decorative corners
-        accent_draw.ellipse([-100, -100, 300, 300], fill=accent_color)
-        accent_draw.ellipse([width - 300, height - 300, width + 100, height + 100], fill=accent_color)
-    elif theme_key == "sale":
-        # Diagonal banner highlight
-        accent_draw.polygon([(0, 0), (width, height // 3), (width, height // 3 + 150), (0, 150)], fill=accent_color)
-
-    base = Image.alpha_composite(base.convert("RGBA"), accent_layer).convert("RGB")
-
-    # Resize Product Cutout Proportionally
-    max_prod_w = int(width * 0.70)
-    max_prod_h = int(height * 0.45 if platform == "instagram_story" else height * 0.55)
-    
-    cutout_w, cutout_h = cutout_img.size
-    scale = min(max_prod_w / cutout_w, max_prod_h / cutout_h)
-    new_w, new_h = max(1, int(cutout_w * scale)), max(1, int(cutout_h * scale))
-    resized_cutout = cutout_img.resize((new_w, new_h), Image.Resampling.LANCZOS)
-
-    # Generate Drop Shadow for Product
-    shadow_mask = resized_cutout.split()[3]
-    shadow = Image.new("RGBA", resized_cutout.size, (0, 0, 0, 140))
-    shadow_canvas = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    
-    # Position product in canvas center-ish
-    prod_x = (width - new_w) // 2
-    prod_y = (height - new_h) // 2 + (40 if platform == "instagram_story" else 20)
-    
-    shadow_canvas.paste(shadow, (prod_x + 15, prod_y + 25), mask=shadow_mask)
-    shadow_canvas = shadow_canvas.filter(ImageFilter.GaussianBlur(25))
-
-    # Composite Shadow & Product onto Base
-    ad_canvas = Image.alpha_composite(base.convert("RGBA"), shadow_canvas)
-    ad_canvas.paste(resized_cutout, (prod_x, prod_y), mask=resized_cutout)
-
-    # Draw Badge & Text Overlay
-    final_draw = ImageDraw.Draw(ad_canvas)
-
-    # Draw Badge
-    badge_x, badge_y = 70, 70
-    badge_w, badge_h = 280, 50
-    final_draw.rounded_rectangle([badge_x, badge_y, badge_x + badge_w, badge_y + badge_h], radius=10, fill=theme["badge_bg"])
-    
-    # Try default font
+def generate_ai_ad_copy(
+    display_name: str,
+    template_key: str,
+    platform: str,
+    language: str,
+    raw_description: str = "",
+    product_analysis: Optional[Dict[str, Any]] = None,
+    pricing: Optional[Dict[str, Any]] = None,
+    is_interactive: bool = False,
+    product_identity: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    identity = product_identity or {
+        "authoritative_brand": None,
+        "display_name": display_name,
+        "forbidden_brands": [],
+    }
     try:
-        font_badge = ImageFont.truetype("DejaVuSans-Bold.ttf", 20)
-        font_title = ImageFont.truetype("DejaVuSans-Bold.ttf", 46)
-        font_sub = ImageFont.truetype("DejaVuSans.ttf", 26)
-    except IOError:
-        font_badge = ImageFont.load_default()
-        font_title = ImageFont.load_default()
-        font_sub = ImageFont.load_default()
+        copy_data = (
+            generate_ad_copy(
+                display_name,
+                template_key,
+                platform,
+                language,
+                raw_description=raw_description,
+                product_analysis=product_analysis,
+                pricing=pricing,
+                is_interactive=is_interactive,
+                product_identity=identity,
+            )
+            or {}
+        )
+    except Exception as exc:
+        logger.warning("AI copy generation failed, using fallback copy: %s", exc)
+        copy_data = {}
+    if isinstance(copy_data, dict):
+        copy_data, replaced = sanitize_copy_identity(copy_data, identity)
+        if replaced:
+            logger.warning("Sanitized AI copy brand references: %s", ", ".join(replaced))
+    else:
+        copy_data = {}
 
-    # Draw Badge Text
-    final_draw.text((badge_x + 20, badge_y + 13), badge_text.upper(), fill=theme["badge_fg"], font=font_badge)
+    raw_badge = copy_data.get("badge")
+    if raw_badge:
+        badge = str(raw_badge).strip()
+        badge_lower = badge.lower()
+        if badge_lower in {"auto", "auto collection", "festive", "festive collection"} or badge_lower.startswith(
+            ("auto collection", "festive collection")
+        ):
+            badge = ""
+    else:
+        badge = ""
 
-    # Draw Headline / Title at Bottom or Top
-    text_y = height - (240 if platform == "instagram_story" else 180)
-    
-    # Title shadow & text
-    final_draw.text((width // 2 + 2, text_y + 2), product_name.upper(), fill=(0, 0, 0), font=font_title, anchor="mm")
-    final_draw.text((width // 2, text_y), product_name.upper(), fill=theme["text"], font=font_title, anchor="mm")
+    fallback = _fallback_copy(
+        display_name,
+        template_key,
+        language,
+        raw_description,
+        product_analysis,
+        pricing,
+    )
+    fallback, _ = sanitize_copy_identity(fallback, identity)
 
-    # Headline Subtitle
-    final_draw.text((width // 2, text_y + 60), headline_text, fill=theme["accent"], font=font_sub, anchor="mm")
+    def pick_text(key: str) -> str:
+        value = copy_data.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+        return str(fallback.get(key) or "").strip()
 
-    return ad_canvas.convert("RGB")
+    merged = {
+        "headline": pick_text("headline"),
+        "supporting_text": pick_text("supporting_text"),
+        "caption": pick_text("caption"),
+        "professional_description": pick_text("professional_description"),
+        "key_selling_points": _normalize_text_list(
+            copy_data.get("key_selling_points"),
+            _normalize_text_list(fallback.get("key_selling_points"), []),
+        )[:6],
+        "hashtags": _normalize_hashtags(copy_data.get("hashtags"), fallback["hashtags"]),
+        "seo_keywords": _normalize_text_list(copy_data.get("seo_keywords"), fallback["seo_keywords"]),
+        "cta": pick_text("cta"),
+        "badge": badge or str(fallback.get("badge") or ""),
+    }
+    merged, replaced = sanitize_copy_identity(merged, identity)
+    if replaced:
+        logger.warning("Sanitized merged copy brand references: %s", ", ".join(replaced))
+    return merged
 
 
-# Async Background Pipeline Task
-def run_ad_generation_pipeline(job_id: str, original_path: Path, product_name: str, style: str, platform: str, language: str):
+def _resolve_dimensions(
+    platform: str,
+    custom_width: Optional[int],
+    custom_height: Optional[int],
+) -> Tuple[int, int, str]:
+    if platform == "custom":
+        if custom_width is None or custom_height is None:
+            raise ValueError("Custom size requires both custom_width and custom_height.")
+        width = int(custom_width)
+        height = int(custom_height)
+        if not (CUSTOM_MIN_DIM <= width <= CUSTOM_MAX_DIM and CUSTOM_MIN_DIM <= height <= CUSTOM_MAX_DIM):
+            raise ValueError(
+                f"Custom dimensions must be between {CUSTOM_MIN_DIM} and {CUSTOM_MAX_DIM} pixels."
+            )
+        if width * height > 5_760_000:
+            raise ValueError("Custom dimensions exceed the supported pixel area.")
+        return width, height, f"{width}:{height}"
+    width, height, ratio = PLATFORM_SPECS[platform]
+    return width, height, ratio
+
+
+def _prompt_platform_for(platform: str, width: int, height: int) -> str:
+    if platform in {"instagram_post", "instagram_portrait", "instagram_story", "facebook_ad"}:
+        return platform
+    if width > height * 1.15:
+        return "facebook_ad"
+    if height > width * 1.55:
+        return "instagram_story"
+    if height > width * 1.12:
+        return "instagram_portrait"
+    return "instagram_post"
+
+
+def _save_exports(
+    job_id: str,
+    ad_img: Image.Image,
+    high_res: bool,
+) -> Tuple[List[Dict[str, Any]], Dict[str, str], List[str]]:
+    exports: List[Dict[str, Any]] = []
+    export_paths: Dict[str, str] = {}
+    warnings: List[str] = []
+
+    png_name = f"{job_id}_ad.png"
+    jpeg_name = f"{job_id}_ad.jpg"
+    ad_img.save(OUTPUT_DIR / png_name, format="PNG", optimize=False)
+    ad_img.save(OUTPUT_DIR / jpeg_name, format="JPEG", quality=93, subsampling=0, progressive=True)
+    exports.append(
+        {
+            "format": "png",
+            "label": f"PNG · {ad_img.width}×{ad_img.height}",
+            "url": f"/static/outputs/{png_name}",
+            "width": ad_img.width,
+            "height": ad_img.height,
+            "mime_type": "image/png",
+        }
+    )
+    exports.append(
+        {
+            "format": "jpeg",
+            "label": f"JPG · {ad_img.width}×{ad_img.height}",
+            "url": f"/static/outputs/{jpeg_name}",
+            "width": ad_img.width,
+            "height": ad_img.height,
+            "mime_type": "image/jpeg",
+        }
+    )
+    export_paths["png"] = str(OUTPUT_DIR / png_name)
+    export_paths["jpeg"] = str(OUTPUT_DIR / jpeg_name)
+
+    if high_res:
+        factor = min(2.0, MAX_HIGH_RES_DIM / float(max(ad_img.width, ad_img.height)))
+        if factor >= 1.05:
+            hr_w = max(1, int(round(ad_img.width * factor)))
+            hr_h = max(1, int(round(ad_img.height * factor)))
+            if hr_w * hr_h <= MAX_EXPORT_PIXELS:
+                hi_res = ad_img.resize((hr_w, hr_h), Image.Resampling.LANCZOS)
+                hr_png = f"{job_id}_ad_2x.png"
+                hr_jpeg = f"{job_id}_ad_2x.jpg"
+                hi_res.save(OUTPUT_DIR / hr_png, format="PNG")
+                hi_res.save(OUTPUT_DIR / hr_jpeg, format="JPEG", quality=93, subsampling=0, progressive=True)
+                exports.append(
+                    {
+                        "format": "high_res_png",
+                        "label": f"High-res PNG · {hr_w}×{hr_h}",
+                        "url": f"/static/outputs/{hr_png}",
+                        "width": hr_w,
+                        "height": hr_h,
+                        "mime_type": "image/png",
+                    }
+                )
+                exports.append(
+                    {
+                        "format": "high_res_jpeg",
+                        "label": f"High-res JPG · {hr_w}×{hr_h}",
+                        "url": f"/static/outputs/{hr_jpeg}",
+                        "width": hr_w,
+                        "height": hr_h,
+                        "mime_type": "image/jpeg",
+                    }
+                )
+                export_paths["high_res_png"] = str(OUTPUT_DIR / hr_png)
+                export_paths["high_res_jpeg"] = str(OUTPUT_DIR / hr_jpeg)
+            else:
+                warnings.append("High-res 2× export skipped because it exceeds the 4096px limit.")
+        else:
+            warnings.append("High-res 2× export skipped because the canvas is already near 4096px.")
+    return exports, export_paths, warnings
+
+
+def run_ad_generation_pipeline(
+    job_id: str,
+    original_paths: List[Path],
+    product_name: str,
+    style: str,
+    platform: str,
+    language: str,
+    output_width: int = 1080,
+    output_height: int = 1350,
+    aspect_ratio: str = "4:5",
+    raw_description: str = "",
+    currency: str = "PKR",
+    original_price: Optional[float] = None,
+    discounted_price: Optional[float] = None,
+    is_interactive: bool = False,
+    reference_paths: Optional[List[Path]] = None,
+    logo_path: Optional[Path] = None,
+    brand_name: str = "",
+    accent_color: str = "",
+    product_scale: float = 1.0,
+    product_position: str = "auto",
+    high_res: bool = False,
+) -> None:
+    reference_paths = reference_paths or []
+    existing_job = _read_job(job_id) or {}
+    original_url = existing_job.get("original_url") or f"/static/outputs/{job_id}_original.png"
+    created_at = existing_job.get("created_at") or time.time()
     try:
-        logger.info(f"Starting pipeline for Job ID: {job_id}")
-
-        # 1. Load Original Image
-        with Image.open(original_path) as img:
+        logger.info("Starting pipeline for Job ID: %s", job_id)
+        primary_path = Path(original_paths[0])
+        with Image.open(primary_path) as img:
             original_img = img.convert("RGBA")
 
-        # 2. Remove Background using rembg
-        logger.info(f"Processing background removal for Job ID: {job_id}")
-        cutout_img = remove(original_img, session=REMBG_SESSION)
-        
+        logger.info(
+            "Processing background removal for Job ID: %s (model=%s)",
+            job_id,
+            REMBG_MODEL,
+        )
+        raw_cutout = remove(original_img, session=REMBG_SESSION)
+        cutout_img = enhance_product_cutout(refine_cutout(raw_cutout, original_img))
         cutout_filename = f"{job_id}_cutout.png"
-        cutout_path = OUTPUT_DIR / cutout_filename
-        cutout_img.save(cutout_path, format="PNG")
+        cutout_img.save(OUTPUT_DIR / cutout_filename, format="PNG")
 
-        # 3. Generate AI Copy with Gemini
-        logger.info(f"Generating AI copy for Job ID: {job_id}")
-        copy_data = generate_ai_ad_copy(product_name, style, platform, language)
+        product_analysis = None
+        try:
+            product_analysis = analyze_product(
+                [str(path) for path in original_paths],
+                raw_description=raw_description,
+            )
+        except Exception as exc:
+            logger.warning("Product analysis failed for Job ID %s: %s", job_id, exc)
 
-        # 4. Synthesize Creative Ad Canvas with Pillow
-        logger.info(f"Composing final ad creative image for Job ID: {job_id}")
-        ad_img = compose_ad_image(
+        identity = resolve_product_identity(
+            product_name,
+            product_analysis,
+            user_brand=brand_name,
+            raw_description=raw_description,
+        )
+        if identity.get("brand_conflict_detected"):
+            logger.warning(
+                "Brand conflict resolved for Job ID %s: conflict=%s authoritative=%s",
+                job_id,
+                identity.get("conflict_terms"),
+                identity.get("authoritative_brand"),
+            )
+        display_name = str(identity.get("display_name") or product_name)
+
+        template_key = normalize_template_key(style, product_analysis)
+        pricing = build_pricing(original_price, discounted_price, currency)
+
+        copy_data = generate_ai_ad_copy(
+            display_name,
+            template_key,
+            platform,
+            language,
+            raw_description=raw_description,
+            product_analysis=product_analysis,
+            pricing=pricing,
+            is_interactive=is_interactive,
+            product_identity=identity,
+        )
+        copy_data["discount_badge"] = str(pricing.get("discount_badge") or "")
+
+        lifestyle_img = None
+        lifestyle_url = None
+        background_for_render = None
+        pipeline_warnings: List[str] = []
+        if is_interactive:
+            try:
+                prompt = build_lifestyle_prompt(
+                    display_name,
+                    template_key,
+                    _prompt_platform_for(platform, output_width, output_height),
+                    product_analysis=product_analysis,
+                    has_reference=bool(reference_paths),
+                )
+                image_bytes = generate_lifestyle_image(prompt, size=aspect_ratio)
+                if image_bytes:
+                    lifestyle_img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+                    lifestyle_filename = f"{job_id}_lifestyle.png"
+                    lifestyle_img.save(OUTPUT_DIR / lifestyle_filename, format="PNG")
+                    lifestyle_url = f"/static/outputs/{lifestyle_filename}"
+                    background_for_render = lifestyle_img
+            except Exception as exc:
+                logger.warning(
+                    "Lifestyle image generation failed for Job ID %s; using local studio scene: %s",
+                    job_id,
+                    exc,
+                )
+                pipeline_warnings.append(
+                    "AI lifestyle scene was unavailable; a locally composed lifestyle background was used with the exact product cutout."
+                )
+
+        logo_img = None
+        if logo_path is not None:
+            try:
+                with Image.open(logo_path) as logo_file:
+                    logo_img = logo_file.convert("RGBA")
+                alpha_bbox = logo_img.getchannel("A").getbbox()
+                if alpha_bbox:
+                    logo_img = logo_img.crop(alpha_bbox)
+            except Exception as exc:
+                logger.warning("Could not load uploaded logo for Job ID %s: %s", job_id, exc)
+
+        logger.info(
+            "Composing %s template for Job ID: %s at %sx%s",
+            template_key,
+            job_id,
+            output_width,
+            output_height,
+        )
+        render_copy = dict(copy_data)
+        render_copy["display_name"] = display_name
+        ad_img, metadata = render_ad(
             cutout_img=cutout_img,
-            product_name=product_name,
-            style=style,
-            platform=platform,
-            badge_text=copy_data.get("badge", style.upper()),
-            headline_text=copy_data.get("headline", "")
+            template=template_key,
+            width=output_width,
+            height=output_height,
+            copy=render_copy,
+            identity=identity,
+            pricing=pricing,
+            logo_img=logo_img,
+            background_image=background_for_render,
+            accent_color=accent_color or None,
+            product_scale=product_scale,
+            product_position=product_position,
+        )
+        if pipeline_warnings:
+            metadata["warnings"] = list(dict.fromkeys([*metadata.get("warnings", []), *pipeline_warnings]))
+
+        validation = validate_rendered_ad(
+            image=ad_img,
+            metadata=metadata,
+            cutout_img=cutout_img,
+            copy=render_copy,
+            identity=identity,
+            pricing=pricing,
+            expected_width=output_width,
+            expected_height=output_height,
         )
 
-        ad_filename = f"{job_id}_ad.png"
-        ad_path = OUTPUT_DIR / ad_filename
-        ad_img.save(ad_path, format="PNG")
+        exports, export_paths, export_warnings = _save_exports(job_id, ad_img, high_res)
+        for warning in export_warnings:
+            if warning not in validation["warnings"]:
+                validation["warnings"].append(warning)
+        expected_dims = {item["format"]: (item["width"], item["height"]) for item in exports}
+        for format_key, path in export_paths.items():
+            dims = expected_dims.get(format_key, (output_width, output_height))
+            export_check = validate_export_image(path, dims[0], dims[1])
+            check_status = export_check["status"]
+            validation["checks"].append(
+                {
+                    "id": f"export_{format_key}",
+                    "label": f"Export integrity ({format_key.upper()})",
+                    "status": check_status,
+                    "detail": export_check["detail"],
+                }
+            )
+            if check_status == "fail":
+                validation["errors"].append(f"Export {format_key}: {export_check['detail']}")
+                validation["score"] = max(0, validation["score"] - 15)
+            elif check_status == "warn":
+                validation["warnings"].append(export_check["detail"])
+        validation["warnings"] = list(dict.fromkeys(validation["warnings"]))
+        validation["errors"] = list(dict.fromkeys(validation["errors"]))
+        validation["passed"] = bool(validation["passed"] and not validation["errors"])
 
-        # 5. Update Job Status to done
-        JOBS[job_id] = {
+        identity_public = {
+            "authoritative_brand": identity.get("authoritative_brand"),
+            "brand_source": identity.get("brand_source"),
+            "display_name": display_name,
+            "brand_conflict_detected": bool(identity.get("brand_conflict_detected")),
+            "conflict_terms": identity.get("conflict_terms") or [],
+            "visible_text": identity.get("visible_text"),
+        }
+        mode = metadata.get("mode", "generated_lifestyle" if background_for_render is not None else "studio")
+        ad_png_url = f"/static/outputs/{job_id}_ad.png"
+        ad_jpeg_url = f"/static/outputs/{job_id}_ad.jpg"
+        high_res_url = next(
+            (item["url"] for item in exports if item["format"] == "high_res_png"),
+            None,
+        )
+        high_res_jpeg_url = next(
+            (item["url"] for item in exports if item["format"] == "high_res_jpeg"),
+            None,
+        )
+        job = {
             "status": "done",
-            "original_url": f"/static/outputs/{job_id}_original.png",
+            "original_url": original_url,
             "cutout_url": f"/static/outputs/{cutout_filename}",
-            "ad_url": f"/static/outputs/{ad_filename}",
+            "ad_url": ad_png_url,
+            "ad_jpeg_url": ad_jpeg_url,
+            "high_res_url": high_res_url,
+            "high_res_jpeg_url": high_res_jpeg_url,
+            "lifestyle_url": lifestyle_url,
+            "exports": exports,
             "headline": copy_data.get("headline"),
+            "supporting_text": copy_data.get("supporting_text"),
             "caption": copy_data.get("caption"),
+            "professional_description": copy_data.get("professional_description"),
+            "key_selling_points": copy_data.get("key_selling_points"),
             "hashtags": copy_data.get("hashtags"),
+            "seo_keywords": copy_data.get("seo_keywords"),
             "cta": copy_data.get("cta"),
             "badge": copy_data.get("badge"),
-            "error": None
+            "discount_badge": pricing.get("discount_badge"),
+            "original_price": pricing.get("original_price"),
+            "discounted_price": pricing.get("discounted_price"),
+            "currency": pricing.get("currency"),
+            "template": template_key,
+            "template_label": TEMPLATE_DEFINITIONS.get(template_key, {}).get("label", template_key.title()),
+            "mode": mode,
+            "width": output_width,
+            "height": output_height,
+            "validation": validation,
+            "identity": identity_public,
+            "warnings": validation.get("warnings") or [],
+            "error": None,
+            "created_at": created_at,
         }
-        logger.info(f"Pipeline completed successfully for Job ID: {job_id}")
-
-    except Exception as e:
-        logger.error(f"Pipeline failed for Job ID {job_id}: {str(e)}", exc_info=True)
-        JOBS[job_id] = {
-            "status": "error",
-            "original_url": f"/static/outputs/{job_id}_original.png",
-            "cutout_url": None,
-            "ad_url": None,
-            "headline": None,
-            "caption": None,
-            "hashtags": None,
-            "cta": None,
-            "badge": None,
-            "error": str(e)
-        }
+        _write_job(job_id, job)
+        logger.info(
+            "Pipeline completed successfully for Job ID: %s (template=%s, validation=%s/%s)",
+            job_id,
+            template_key,
+            validation.get("passed"),
+            validation.get("score"),
+        )
+    except Exception as exc:
+        logger.error("Pipeline failed for Job ID %s: %s", job_id, exc, exc_info=True)
+        error_job = _base_job("error", original_url, created_at)
+        error_job["error"] = str(exc)[:500]
+        _write_job(job_id, error_job)
 
 
-# API Endpoints
 @app.get("/health")
 def health_check():
     return {"status": "ok"}
@@ -361,6 +939,8 @@ def ai_providers():
             {
                 "name": name,
                 "priority": config.priority,
+                "model": config.model,
+                "image_model": config.image_model,
                 "capabilities": sorted(config.capabilities),
                 "available": config.available,
             }
@@ -373,53 +953,157 @@ def ai_providers():
 @app.post("/api/generate", status_code=status.HTTP_202_ACCEPTED, response_model=GenerateResponse)
 async def generate_ad(
     background_tasks: BackgroundTasks,
-    file: UploadFile = File(...),
+    file: Optional[UploadFile] = File(default=None),
+    product_images: List[UploadFile] = File(default=[]),
+    reference_wear_images: List[UploadFile] = File(default=[]),
+    logo: Optional[UploadFile] = File(default=None),
     product_name: str = Form(...),
     style: str = Form("auto"),
-    platform: str = Form("instagram_post"),
-    language: str = Form("en")
+    template: Optional[str] = Form(None),
+    platform: str = Form("instagram_square"),
+    language: str = Form("en"),
+    raw_description: str = Form(""),
+    currency: str = Form("PKR"),
+    original_price: Optional[str] = Form(None),
+    discounted_price: Optional[str] = Form(None),
+    is_interactive: str = Form("false"),
+    brand_name: str = Form(""),
+    accent_color: str = Form(""),
+    product_scale: str = Form("1.0"),
+    product_position: str = Form("auto"),
+    custom_width: Optional[int] = Form(None),
+    custom_height: Optional[int] = Form(None),
+    high_res: str = Form("false"),
 ):
-    """
-    Accepts product image and settings, initializes an async background job, and returns job_id.
-    """
-    if not file.content_type.startswith("image/"):
+    _cleanup_expired_jobs()
+    product_name = (product_name or "").strip()
+    if not product_name:
+        raise HTTPException(status_code=400, detail="Product name is required.")
+    if len(product_name) > 140:
+        raise HTTPException(status_code=400, detail="Product name must be 140 characters or fewer.")
+
+    requested_style = (template if template is not None else style) or "auto"
+    requested_style = str(requested_style).strip().lower()
+    platform = (platform or "instagram_square").strip().lower()
+    language = (language or "en").strip().lower()
+    if requested_style not in VALID_STYLE_INPUTS:
+        raise HTTPException(status_code=400, detail=f"Unsupported template/style: {requested_style}.")
+    if platform not in PLATFORMS:
+        raise HTTPException(status_code=400, detail=f"Unsupported platform: {platform}.")
+    if language not in LANGUAGES:
+        raise HTTPException(status_code=400, detail=f"Unsupported language: {language}.")
+
+    try:
+        output_width, output_height, aspect_ratio = _resolve_dimensions(platform, custom_width, custom_height)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    try:
+        parsed_original = parse_price(original_price, "Original price")
+        parsed_discounted = parse_price(discounted_price, "Discounted price")
+        build_pricing(parsed_original, parsed_discounted, currency)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    try:
+        parsed_scale = float(str(product_scale).strip() or "1.0")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Product scale must be a number between 0.7 and 1.15.") from exc
+    if not (0.7 <= parsed_scale <= 1.15):
+        raise HTTPException(status_code=400, detail="Product scale must be between 0.7 and 1.15.")
+
+    product_position = (product_position or "auto").strip().lower()
+    if product_position not in PRODUCT_POSITIONS:
+        raise HTTPException(status_code=400, detail=f"Unsupported product position: {product_position}.")
+
+    brand_name = (brand_name or "").strip()
+    if len(brand_name) > 64:
+        raise HTTPException(status_code=400, detail="Brand name must be 64 characters or fewer.")
+
+    accent_color = (accent_color or "").strip()
+    if accent_color and not re.fullmatch(r"#[0-9a-fA-F]{6}", accent_color):
+        raise HTTPException(status_code=400, detail="Accent color must be a hex color like #C9A45C.")
+
+    product_uploads = [
+        upload
+        for upload in (product_images or [])
+        if upload is not None and (upload.filename or upload.content_type)
+    ]
+    if not product_uploads and file is not None and (file.filename or file.content_type):
+        product_uploads = [file]
+    if not product_uploads:
+        raise HTTPException(status_code=400, detail="Upload at least one product image.")
+    if len(product_uploads) > MAX_PRODUCT_IMAGES:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="File provided must be an image."
+            status_code=400,
+            detail=f"Upload at most {MAX_PRODUCT_IMAGES} product images.",
         )
 
+    reference_uploads = [
+        upload
+        for upload in (reference_wear_images or [])
+        if upload is not None and (upload.filename or upload.content_type)
+    ]
+    if len(reference_uploads) > MAX_REFERENCE_IMAGES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Upload at most {MAX_REFERENCE_IMAGES} reference images.",
+        )
+
+    has_logo = logo is not None and (logo.filename or logo.content_type)
+
     job_id = str(uuid.uuid4())
-    original_filename = f"{job_id}_original.png"
-    original_path = OUTPUT_DIR / original_filename
+    original_paths: List[Path] = []
+    for index, upload in enumerate(product_uploads):
+        image = await _read_validated_image(upload, f"Product image {index + 1}")
+        filename = f"{job_id}_original.png" if index == 0 else f"{job_id}_original_{index + 1}.png"
+        path = OUTPUT_DIR / filename
+        image.save(path, format="PNG")
+        original_paths.append(path)
 
-    # Save uploaded file asynchronously
-    contents = await file.read()
-    with open(original_path, "wb") as f:
-        f.write(contents)
+    reference_paths: List[Path] = []
+    for index, upload in enumerate(reference_uploads):
+        image = await _read_validated_image(upload, f"Reference image {index + 1}")
+        path = OUTPUT_DIR / f"{job_id}_ref_{index + 1}.png"
+        image.save(path, format="PNG")
+        reference_paths.append(path)
 
-    # Initialize Job state
-    JOBS[job_id] = {
-        "status": "processing",
-        "original_url": f"/static/outputs/{original_filename}",
-        "cutout_url": None,
-        "ad_url": None,
-        "headline": None,
-        "caption": None,
-        "hashtags": None,
-        "cta": None,
-        "badge": None,
-        "error": None
-    }
+    logo_path: Optional[Path] = None
+    if has_logo:
+        logo_image = await _read_validated_image(logo, "Brand logo")
+        logo_path = OUTPUT_DIR / f"{job_id}_logo.png"
+        logo_image.save(logo_path, format="PNG")
 
-    # Dispatch background task so HTTP request returns immediately
+    if len(original_paths) + len(reference_paths) > 8:
+        raise HTTPException(status_code=400, detail="Too many images uploaded.")
+
+    original_url = f"/static/outputs/{job_id}_original.png"
+    _prune_finished_jobs(MAX_JOBS)
+    _write_job(job_id, _base_job("processing", original_url))
+
     background_tasks.add_task(
         run_ad_generation_pipeline,
         job_id=job_id,
-        original_path=original_path,
+        original_paths=original_paths,
         product_name=product_name,
-        style=style,
+        style=requested_style,
         platform=platform,
-        language=language
+        language=language,
+        output_width=output_width,
+        output_height=output_height,
+        aspect_ratio=aspect_ratio,
+        raw_description=(raw_description or "").strip(),
+        currency=(currency or "PKR").strip().upper() or "PKR",
+        original_price=parsed_original,
+        discounted_price=parsed_discounted,
+        is_interactive=_parse_bool(is_interactive),
+        reference_paths=reference_paths,
+        logo_path=logo_path,
+        brand_name=brand_name,
+        accent_color=accent_color,
+        product_scale=parsed_scale,
+        product_position=product_position,
+        high_res=_parse_bool(high_res),
     )
 
     return {"job_id": job_id, "status": "processing"}
@@ -427,28 +1111,48 @@ async def generate_ad(
 
 @app.get("/api/jobs/{job_id}", response_model=JobStatusResponse)
 def get_job_status(job_id: str):
-    """
-    Retrieves the status and generated ad assets for a given job ID.
-    """
-    if job_id not in JOBS:
+    job = _read_job(job_id)
+    if job is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Job ID not found."
+            detail="Job ID not found.",
         )
-    return JOBS[job_id]
+    return job
 
 
-@app.post("/api/lifestyle-image", status_code=status.HTTP_202_ACCEPTED, response_model=Dict[str, Any])
-async def lifestyle_image(
-    background_tasks: BackgroundTasks,
+@app.post("/api/lifestyle-image")
+def lifestyle_image(
     product_name: str = Form(...),
     style: str = Form("auto"),
-    platform: str = Form("instagram_post"),
+    platform: str = Form("instagram_square"),
     language: str = Form("en"),
+    raw_description: str = Form(""),
 ):
-    """
-    Accepts product settings and returns a lifestyle‑scene image URL.
-    The actual Gemini‑driven image generation can be hooked in later;
-    for now a placeholder image is returned.
-    """
-    return lifestyle_image_endpoint(product_name, style, platform, language)
+    requested_style = (style or "auto").strip().lower()
+    platform = (platform or "instagram_square").strip().lower()
+    language = (language or "en").strip().lower()
+    if requested_style not in VALID_STYLE_INPUTS:
+        raise HTTPException(status_code=400, detail=f"Unsupported style: {requested_style}.")
+    if platform not in PLATFORMS or platform == "custom":
+        raise HTTPException(status_code=400, detail=f"Unsupported platform: {platform}.")
+    if language not in LANGUAGES:
+        raise HTTPException(status_code=400, detail=f"Unsupported language: {language}.")
+
+    analysis = {"notes": raw_description} if raw_description.strip() else None
+    prompt = build_lifestyle_prompt(product_name.strip(), requested_style, platform, product_analysis=analysis)
+    image_bytes = generate_lifestyle_image(prompt, size=PLATFORM_SPECS[platform][2])
+    if not image_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Lifestyle image generation is currently unavailable. Check provider quota/configuration.",
+        )
+    try:
+        lifestyle_img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Image provider returned invalid image data.",
+        ) from exc
+    filename = f"lifestyle_{uuid.uuid4()}.png"
+    lifestyle_img.save(OUTPUT_DIR / filename, format="PNG")
+    return {"image_url": f"/static/outputs/{filename}"}

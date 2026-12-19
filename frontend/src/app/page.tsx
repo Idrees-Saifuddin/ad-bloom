@@ -13,9 +13,25 @@ const IMAGE_LABELS = ["Front", "Side", "Back", "Detail"];
 const focusRing =
   "outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-900";
 
-type StyleKey = "auto" | "luxury" | "festive" | "minimal" | "sale" | "outdoor";
-type PlatformKey = "instagram_post" | "instagram_story" | "facebook_ad" | "daraz_listing";
+type StyleKey =
+  | "auto"
+  | "luxury"
+  | "premium_studio"
+  | "minimalist"
+  | "ecommerce"
+  | "bold_promo"
+  | "seasonal"
+  | "social"
+  | "lifestyle";
+type PlatformKey =
+  | "instagram_square"
+  | "instagram_portrait"
+  | "instagram_story"
+  | "facebook_feed"
+  | "ecommerce"
+  | "custom";
 type LanguageKey = "en" | "ur" | "bilingual";
+type ProductPosition = "auto" | "center" | "top" | "bottom" | "left" | "right";
 type JobStatus = "processing" | "done" | "error";
 
 type PickedImage = {
@@ -25,14 +41,54 @@ type PickedImage = {
   label: string;
 };
 
+type ExportFormat = {
+  format: string;
+  label: string;
+  url: string;
+  width: number;
+  height: number;
+  mime_type: string;
+};
+
+type ValidationCheck = {
+  id: string;
+  label: string;
+  status: "pass" | "warn" | "fail";
+  detail: string;
+};
+
+type ValidationReport = {
+  passed: boolean;
+  score: number;
+  checks: ValidationCheck[];
+  warnings: string[];
+  errors: string[];
+};
+
+type JobIdentity = {
+  authoritative_brand?: string | null;
+  brand_source?: string | null;
+  display_name?: string | null;
+  brand_conflict_detected?: boolean;
+  conflict_terms?: string[];
+  visible_text?: unknown;
+};
+
 type JobResponse = {
   status: JobStatus;
   original_url?: string | null;
   cutout_url?: string | null;
   ad_url?: string | null;
+  ad_jpeg_url?: string | null;
+  high_res_url?: string | null;
+  high_res_jpeg_url?: string | null;
+  lifestyle_url?: string | null;
+  exports?: ExportFormat[] | null;
   headline?: string | null;
+  supporting_text?: string | null;
   professional_description?: string | null;
   caption?: string | null;
+  key_selling_points?: string[] | null;
   hashtags?: string[] | null;
   seo_keywords?: string[] | null;
   cta?: string | null;
@@ -41,6 +97,14 @@ type JobResponse = {
   original_price?: number | null;
   discounted_price?: number | null;
   currency?: string | null;
+  template?: string | null;
+  template_label?: string | null;
+  mode?: string | null;
+  width?: number | null;
+  height?: number | null;
+  validation?: ValidationReport | null;
+  identity?: JobIdentity | null;
+  warnings?: string[] | null;
   error?: string | null;
 };
 
@@ -48,6 +112,13 @@ type SavedDraft = {
   version: 1;
   productName?: string;
   rawDescription?: string;
+  brandName?: string;
+  accentColor?: string;
+  productScale?: number;
+  productPosition?: string;
+  highRes?: boolean;
+  customWidth?: string;
+  customHeight?: string;
   currency?: string;
   originalPrice?: string;
   discountedPrice?: string;
@@ -69,22 +140,100 @@ const STYLES: { key: StyleKey; label: string; hint: string; dot: string }[] = [
   {
     key: "auto",
     label: "Auto",
-    hint: "Smart default — picks the most fitting look for your product.",
+    hint: "Smart default — picks the most fitting template for your product.",
     dot: "bg-gradient-to-br from-violet-400 via-pink-400 to-amber-300",
   },
-  { key: "luxury", label: "Luxury", hint: "Dark, gold-accented and premium.", dot: "bg-amber-300" },
-  { key: "festive", label: "Festive", hint: "Warm reds, gold sparkle and celebration energy.", dot: "bg-emerald-300" },
-  { key: "minimal", label: "Minimal", hint: "Clean neutrals and calm, airy framing.", dot: "bg-stone-200" },
-  { key: "sale", label: "Sale", hint: "Bold red and yellow with offer-driven punch.", dot: "bg-red-400" },
-  { key: "outdoor", label: "Outdoor", hint: "Fresh greens and natural, open-air light.", dot: "bg-sky-300" },
+  {
+    key: "luxury",
+    label: "Luxury",
+    hint: "Dark editorial stage, gold accents and a subtle product reflection.",
+    dot: "bg-amber-300",
+  },
+  {
+    key: "premium_studio",
+    label: "Studio",
+    hint: "Warm studio backdrop, pedestal and magazine-style typography.",
+    dot: "bg-stone-300",
+  },
+  {
+    key: "minimalist",
+    label: "Minimal",
+    hint: "Clean whitespace, restrained type and a gallery-like frame.",
+    dot: "bg-zinc-200",
+  },
+  {
+    key: "ecommerce",
+    label: "E-com",
+    hint: "Clear product stage with an info card, selling points and CTA.",
+    dot: "bg-blue-400",
+  },
+  {
+    key: "bold_promo",
+    label: "Promo",
+    hint: "High-contrast offer layout with oversized discount and price energy.",
+    dot: "bg-red-400",
+  },
+  {
+    key: "seasonal",
+    label: "Seasonal",
+    hint: "Rich celebratory emerald and gold palette with framed elegance.",
+    dot: "bg-emerald-400",
+  },
+  {
+    key: "social",
+    label: "Social",
+    hint: "Vibrant gradient, playful shapes and thumb-stopping modern type.",
+    dot: "bg-fuchsia-400",
+  },
+  {
+    key: "lifestyle",
+    label: "Lifestyle",
+    hint: "Natural editorial scene with warm sunlight and grounded depth.",
+    dot: "bg-sky-300",
+  },
 ];
 
 const PLATFORMS: { key: PlatformKey; label: string }[] = [
-  { key: "instagram_post", label: "Instagram Post (1:1)" },
-  { key: "instagram_story", label: "Instagram Story (9:16)" },
-  { key: "facebook_ad", label: "Facebook Ad (1200x628)" },
-  { key: "daraz_listing", label: "Daraz Product Listing" },
+  { key: "instagram_square", label: "Instagram Square · 1080×1080" },
+  { key: "instagram_portrait", label: "Instagram Portrait · 1080×1350" },
+  { key: "instagram_story", label: "Story / Reel · 1080×1920" },
+  { key: "facebook_feed", label: "Facebook Feed · 1200×1500" },
+  { key: "ecommerce", label: "E-commerce Product · 1080×1080" },
+  { key: "custom", label: "Custom Size" },
 ];
+
+const POSITIONS: { key: ProductPosition; label: string }[] = [
+  { key: "auto", label: "Auto" },
+  { key: "center", label: "Center" },
+  { key: "top", label: "Top" },
+  { key: "bottom", label: "Bottom" },
+  { key: "left", label: "Left" },
+  { key: "right", label: "Right" },
+];
+
+const TEMPLATE_LABELS: Record<string, string> = {
+  luxury: "Luxury",
+  premium_studio: "Premium Studio",
+  minimalist: "Minimalist",
+  ecommerce: "Modern E-commerce",
+  bold_promo: "Bold Promotional",
+  seasonal: "Seasonal Campaign",
+  social: "Social Media",
+  lifestyle: "Premium Lifestyle",
+};
+
+const LEGACY_PLATFORM_MAP: Record<string, PlatformKey> = {
+  instagram_post: "instagram_square",
+  facebook_ad: "facebook_feed",
+  daraz_listing: "ecommerce",
+};
+
+const LEGACY_STYLE_MAP: Record<string, StyleKey> = {
+  festive: "seasonal",
+  minimal: "minimalist",
+  sale: "bold_promo",
+  outdoor: "lifestyle",
+};
 
 const LANGUAGES: { key: LanguageKey; label: string }[] = [
   { key: "en", label: "English" },
@@ -93,11 +242,11 @@ const LANGUAGES: { key: LanguageKey; label: string }[] = [
 ];
 
 const PROGRESS_STEPS = [
-  "Uploading your product angles…",
-  "Lifting the product off its background…",
-  "Reading shape, color and category…",
-  "Writing copy, hashtags and SEO keywords…",
-  "Composing the final ad canvas…",
+  "Uploading your product photos…",
+  "Refining the background removal and product edges…",
+  "Reading visible brand, shape, material and color…",
+  "Writing grounded copy and checking brand identity…",
+  "Composing the professional ad and validating exports…",
 ];
 
 const inputClass =
@@ -198,134 +347,6 @@ function absoluteUrl(url?: string | null) {
   return `${API_URL}${url.startsWith("/") ? url : `/${url}`}`;
 }
 
-function createDemoWatchFile(): Promise<File> {
-  return new Promise((resolve, reject) => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 900;
-    canvas.height = 900;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) {
-      reject(new Error("Canvas is not available"));
-      return;
-    }
-
-    const bg = ctx.createLinearGradient(0, 0, 900, 900);
-    bg.addColorStop(0, "#e8eef5");
-    bg.addColorStop(1, "#9fb0c4");
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, 900, 900);
-
-    ctx.save();
-    ctx.translate(450, 450);
-    ctx.rotate(-0.12);
-
-    ctx.fillStyle = "#3a2b22";
-    ctx.beginPath();
-    ctx.roundRect(-118, -410, 236, 300, 34);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.roundRect(-118, 110, 236, 300, 34);
-    ctx.fill();
-
-    ctx.strokeStyle = "rgba(255,255,255,.14)";
-    ctx.lineWidth = 5;
-    for (let i = -350; i <= 350; i += 46) {
-      ctx.beginPath();
-      ctx.moveTo(-104, i);
-      ctx.lineTo(104, i);
-      ctx.stroke();
-    }
-
-    const crown = ctx.createLinearGradient(175, -30, 235, 30);
-    crown.addColorStop(0, "#8d949c");
-    crown.addColorStop(0.5, "#e6ebef");
-    crown.addColorStop(1, "#7c848d");
-    ctx.fillStyle = crown;
-    ctx.beginPath();
-    ctx.roundRect(158, -26, 62, 52, 12);
-    ctx.fill();
-
-    const caseGradient = ctx.createLinearGradient(-190, -190, 190, 190);
-    caseGradient.addColorStop(0, "#f5f7f9");
-    caseGradient.addColorStop(0.35, "#9ba5af");
-    caseGradient.addColorStop(0.6, "#e4e9ee");
-    caseGradient.addColorStop(1, "#6c7580");
-    ctx.fillStyle = caseGradient;
-    ctx.beginPath();
-    ctx.arc(0, 0, 200, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = "#111820";
-    ctx.beginPath();
-    ctx.arc(0, 0, 168, 0, Math.PI * 2);
-    ctx.fill();
-
-    const dial = ctx.createRadialGradient(-60, -70, 20, 0, 0, 165);
-    dial.addColorStop(0, "#22303f");
-    dial.addColorStop(1, "#0a1018");
-    ctx.fillStyle = dial;
-    ctx.beginPath();
-    ctx.arc(0, 0, 160, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = "#d8e2ec";
-    ctx.lineWidth = 4;
-    for (let i = 0; i < 12; i += 1) {
-      const angle = (i / 12) * Math.PI * 2;
-      const inner = i % 3 === 0 ? 118 : 132;
-      ctx.beginPath();
-      ctx.moveTo(Math.sin(angle) * inner, -Math.cos(angle) * inner);
-      ctx.lineTo(Math.sin(angle) * 146, -Math.cos(angle) * 146);
-      ctx.stroke();
-    }
-
-    ctx.fillStyle = "#e8eef5";
-    ctx.font = "bold 30px sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText("CHRONO", 0, -62);
-    ctx.font = "18px sans-serif";
-    ctx.fillStyle = "#9fb2c6";
-    ctx.fillText("EDGE · AUTOMATIC", 0, 82);
-
-    ctx.strokeStyle = "#f8fafc";
-    ctx.lineWidth = 9;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(0, -100);
-    ctx.stroke();
-
-    ctx.strokeStyle = "#cbd5e1";
-    ctx.lineWidth = 12;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(96, 56);
-    ctx.stroke();
-
-    ctx.strokeStyle = "#ef4444";
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(-104, -64);
-    ctx.stroke();
-
-    ctx.fillStyle = "#f8fafc";
-    ctx.beginPath();
-    ctx.arc(0, 0, 10, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.restore();
-
-    canvas.toBlob((blob) => {
-      if (!blob) {
-        reject(new Error("Could not create demo image"));
-        return;
-      }
-      resolve(new File([blob], "chrono-edge-demo.png", { type: "image/png" }));
-    }, "image/png");
-  });
-}
-
 export default function Home() {
   const [productImages, setProductImages] = useState<PickedImage[]>([]);
   const [referenceImages, setReferenceImages] = useState<PickedImage[]>([]);
@@ -333,12 +354,20 @@ export default function Home() {
   const [draggingReference, setDraggingReference] = useState(false);
   const [productName, setProductName] = useState("");
   const [rawDescription, setRawDescription] = useState("");
+  const [brandName, setBrandName] = useState("");
+  const [accentColor, setAccentColor] = useState("");
+  const [productScale, setProductScale] = useState(1);
+  const [productPosition, setProductPosition] = useState<ProductPosition>("auto");
+  const [highRes, setHighRes] = useState(false);
+  const [customWidth, setCustomWidth] = useState("1080");
+  const [customHeight, setCustomHeight] = useState("1350");
+  const [logoFile, setLogoFile] = useState<{ file: File; url: string } | null>(null);
   const [currency, setCurrency] = useState("PKR");
   const [originalPrice, setOriginalPrice] = useState("");
   const [discountedPrice, setDiscountedPrice] = useState("");
   const [isInteractive, setIsInteractive] = useState(false);
   const [style, setStyle] = useState<StyleKey>("auto");
-  const [platform, setPlatform] = useState<PlatformKey>("instagram_post");
+  const [platform, setPlatform] = useState<PlatformKey>("instagram_square");
   const [language, setLanguage] = useState<LanguageKey>("en");
   const [busy, setBusy] = useState(false);
   const [stepIndex, setStepIndex] = useState(0);
@@ -351,6 +380,7 @@ export default function Home() {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [compareValue, setCompareValue] = useState(50);
   const [isDownloading, setIsDownloading] = useState(false);
+  const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<{ images?: string; productName?: string }>({});
   const [uploadNotice, setUploadNotice] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
@@ -362,6 +392,7 @@ export default function Home() {
 
   const productInputRef = useRef<HTMLInputElement>(null);
   const referenceInputRef = useRef<HTMLInputElement>(null);
+  const logoInputRef = useRef<HTMLInputElement>(null);
   const replaceInputRef = useRef<HTMLInputElement>(null);
   const replaceIdRef = useRef<string | null>(null);
   const productUploadButtonRef = useRef<HTMLButtonElement>(null);
@@ -393,12 +424,27 @@ export default function Home() {
         if (draft.version !== 1) throw new Error("Unsupported draft version");
         if (typeof draft.productName === "string") setProductName(draft.productName);
         if (typeof draft.rawDescription === "string") setRawDescription(draft.rawDescription);
+        if (typeof draft.brandName === "string") setBrandName(draft.brandName);
+        if (typeof draft.accentColor === "string" && /^#[0-9a-fA-F]{6}$/.test(draft.accentColor)) {
+          setAccentColor(draft.accentColor);
+        }
+        if (typeof draft.productScale === "number" && draft.productScale >= 0.7 && draft.productScale <= 1.15) {
+          setProductScale(draft.productScale);
+        }
+        if (POSITIONS.some((item) => item.key === draft.productPosition)) {
+          setProductPosition(draft.productPosition as ProductPosition);
+        }
+        if (typeof draft.highRes === "boolean") setHighRes(draft.highRes);
+        if (typeof draft.customWidth === "string") setCustomWidth(draft.customWidth);
+        if (typeof draft.customHeight === "string") setCustomHeight(draft.customHeight);
         if (typeof draft.originalPrice === "string") setOriginalPrice(draft.originalPrice);
         if (typeof draft.discountedPrice === "string") setDiscountedPrice(draft.discountedPrice);
         if (typeof draft.isInteractive === "boolean") setIsInteractive(draft.isInteractive);
         if (typeof draft.currency === "string" && CURRENCIES.includes(draft.currency)) setCurrency(draft.currency);
-        if (STYLES.some((item) => item.key === draft.style)) setStyle(draft.style as StyleKey);
-        if (PLATFORMS.some((item) => item.key === draft.platform)) setPlatform(draft.platform as PlatformKey);
+        const restoredStyle = draft.style ? LEGACY_STYLE_MAP[draft.style] ?? draft.style : "auto";
+        if (STYLES.some((item) => item.key === restoredStyle)) setStyle(restoredStyle as StyleKey);
+        const restoredPlatform = draft.platform ? LEGACY_PLATFORM_MAP[draft.platform] ?? draft.platform : "instagram_square";
+        if (PLATFORMS.some((item) => item.key === restoredPlatform)) setPlatform(restoredPlatform as PlatformKey);
         if (LANGUAGES.some((item) => item.key === draft.language)) setLanguage(draft.language as LanguageKey);
         if (typeof draft.jobId === "string") setJobId(draft.jobId);
 
@@ -446,6 +492,13 @@ export default function Home() {
           version: 1,
           productName,
           rawDescription,
+          brandName,
+          accentColor,
+          productScale,
+          productPosition,
+          highRes,
+          customWidth,
+          customHeight,
           currency,
           originalPrice,
           discountedPrice,
@@ -470,6 +523,13 @@ export default function Home() {
     draftReady,
     productName,
     rawDescription,
+    brandName,
+    accentColor,
+    productScale,
+    productPosition,
+    highRes,
+    customWidth,
+    customHeight,
     currency,
     originalPrice,
     discountedPrice,
@@ -605,6 +665,29 @@ export default function Home() {
     [pickFiles, referenceImages.length],
   );
 
+  const setLogo = (file: File | null) => {
+    if (!file) return;
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+      setUploadNotice("Brand logo must be a PNG, JPG or WEBP image (transparent PNG recommended).");
+      return;
+    }
+    if (file.size > MAX_FILE_BYTES) {
+      setUploadNotice(`Brand logo must be ${MAX_FILE_MB}MB or smaller.`);
+      return;
+    }
+    if (logoFile) releaseUrl(logoFile.url);
+    const url = URL.createObjectURL(file);
+    registerUrl(url);
+    setLogoFile({ file, url });
+    setUploadNotice(null);
+  };
+
+  const removeLogo = () => {
+    if (logoFile) releaseUrl(logoFile.url);
+    setLogoFile(null);
+    if (logoInputRef.current) logoInputRef.current.value = "";
+  };
+
   const replaceProductImage = (files: FileList | null) => {
     const file = files?.[0];
     const targetId = replaceIdRef.current;
@@ -697,6 +780,7 @@ export default function Home() {
 
   const beforeUrl = productImages[0]?.url ?? null;
   const afterUrl = result?.ad_url ? absoluteUrl(result.ad_url) : null;
+  const previewStale = Boolean(error && result && !busy);
   const displayHeadline = headline;
   const displayCaption = caption;
   const displayDescription = professionalDescription;
@@ -726,11 +810,30 @@ export default function Home() {
         : "Ready to generate";
 
   const comparisonStyle = useMemo<CSSProperties>(() => {
+    if (result?.width && result?.height) {
+      return {
+        width: "100%",
+        maxWidth: result.height > result.width ? 440 : 560,
+        aspectRatio: `${result.width} / ${result.height}`,
+      };
+    }
     if (platform === "instagram_story") {
       return { height: "min(62vh, 560px)", aspectRatio: "9 / 16" };
     }
-    return { width: "100%", maxWidth: 560, aspectRatio: platform === "facebook_ad" ? "1200 / 628" : "1 / 1" };
-  }, [platform]);
+    if (platform === "instagram_portrait" || platform === "facebook_feed") {
+      return { width: "100%", maxWidth: 460, aspectRatio: "4 / 5" };
+    }
+    if (platform === "custom") {
+      const widthValue = Number(customWidth) || 1080;
+      const heightValue = Number(customHeight) || 1080;
+      return {
+        width: "100%",
+        maxWidth: heightValue > widthValue ? 440 : 560,
+        aspectRatio: `${widthValue} / ${heightValue}`,
+      };
+    }
+    return { width: "100%", maxWidth: 560, aspectRatio: "1 / 1" };
+  }, [platform, result?.width, result?.height, customWidth, customHeight]);
 
   const copyToClipboard = async (key: string, value: string) => {
     if (!value) return;
@@ -812,6 +915,29 @@ export default function Home() {
       scrollToField(invalidPrice ?? pricingSectionRef.current, invalidPrice);
       return;
     }
+    if (platform === "custom") {
+      const widthValue = Number(customWidth);
+      const heightValue = Number(customHeight);
+      if (
+        !Number.isInteger(widthValue) ||
+        !Number.isInteger(heightValue) ||
+        widthValue < 400 ||
+        heightValue < 400 ||
+        widthValue > 2400 ||
+        heightValue > 2400 ||
+        widthValue * heightValue > 5_760_000
+      ) {
+        setFieldErrors({});
+        setError("Custom size must use whole numbers between 400 and 2400 px (max 5.76 MP).");
+        const customField = document.getElementById("custom-width");
+        scrollToField(customField ?? pricingSectionRef.current, customField);
+        return;
+      }
+    }
+    if (accentColor && !/^#[0-9a-fA-F]{6}$/.test(accentColor)) {
+      setError("Accent color must be a valid hex color.");
+      return;
+    }
 
     setFieldErrors({});
     setUploadNotice(null);
@@ -837,7 +963,18 @@ export default function Home() {
     formData.append("discounted_price", discountedPrice);
     formData.append("is_interactive", String(isInteractive));
     formData.append("style", style);
+    formData.append("template", style);
     formData.append("platform", platform);
+    formData.append("brand_name", brandName.trim());
+    formData.append("accent_color", accentColor);
+    formData.append("product_scale", String(productScale));
+    formData.append("product_position", productPosition);
+    formData.append("high_res", String(highRes));
+    if (platform === "custom") {
+      formData.append("custom_width", customWidth);
+      formData.append("custom_height", customHeight);
+    }
+    if (logoFile) formData.append("logo", logoFile.file, logoFile.file.name);
 
     try {
       const response = await fetch(`${API_URL}/api/generate`, { method: "POST", body: formData });
@@ -882,26 +1019,67 @@ export default function Home() {
     }
   };
 
-  const downloadAd = async () => {
-    if (!afterUrl) return;
+  const exportLinks = useMemo<ExportFormat[]>(() => {
+    if (!result) return [];
+    if (result.exports && result.exports.length > 0) return result.exports;
+    const links: ExportFormat[] = [];
+    if (result.ad_url) {
+      links.push({
+        format: "png",
+        label: `PNG · ${result.width ?? "ad"}×${result.height ?? "ad"}`,
+        url: result.ad_url,
+        width: result.width ?? 0,
+        height: result.height ?? 0,
+        mime_type: "image/png",
+      });
+    }
+    if (result.ad_jpeg_url) {
+      links.push({
+        format: "jpeg",
+        label: `JPG · ${result.width ?? "ad"}×${result.height ?? "ad"}`,
+        url: result.ad_jpeg_url,
+        width: result.width ?? 0,
+        height: result.height ?? 0,
+        mime_type: "image/jpeg",
+      });
+    }
+    return links;
+  }, [result]);
+
+  const downloadExport = async (url: string, filename: string, key: string) => {
+    if (!url) return;
+    const targetUrl = absoluteUrl(url);
     setIsDownloading(true);
+    setDownloadingKey(key);
     try {
-      const response = await fetch(afterUrl);
+      const response = await fetch(targetUrl);
       const blob = await response.blob();
       const objectUrl = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = objectUrl;
-      anchor.download = `ad-bloom-${jobId || Date.now()}.png`;
+      anchor.download = filename;
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
       window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
     } catch {
-      window.open(afterUrl, "_blank", "noopener,noreferrer");
+      window.open(targetUrl, "_blank", "noopener,noreferrer");
     } finally {
       setIsDownloading(false);
+      setDownloadingKey(null);
     }
   };
+
+  const downloadAd = async () => {
+    if (!afterUrl) return;
+    const primary = exportLinks.find((item) => item.format === "png") ?? exportLinks[0];
+    const url = primary?.url ?? afterUrl;
+    const extension = (primary?.format ?? "png").includes("jpeg") ? "jpg" : "png";
+    await downloadExport(url, `ad-bloom-${jobId || Date.now()}.${extension}`, "primary");
+  };
+
+  const exportExtension = (item: ExportFormat) =>
+    item.format.includes("jpeg") || item.mime_type === "image/jpeg" ? "jpg" : "png";
 
   const shareOnWhatsApp = () => {
     const original = Number(originalPrice);
@@ -1177,6 +1355,61 @@ export default function Home() {
                 />
               </div>
 
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className={labelClass} htmlFor="brand-name">Brand Name · Optional</label>
+                  <input
+                    id="brand-name"
+                    className={inputClass}
+                    value={brandName}
+                    onChange={(event) => setBrandName(event.target.value)}
+                    placeholder="Leave blank to read visible brand"
+                  />
+                  <p className="mt-1 text-[10px] leading-relaxed text-slate-500">
+                    A legible brand on the product photo is authoritative to protect product identity.
+                  </p>
+                </div>
+                <div>
+                  <span className={labelClass}>Brand Logo · Optional</span>
+                  {logoFile ? (
+                    <div className="flex items-center gap-2 rounded-xl border border-slate-700/80 bg-slate-950/60 p-2">
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-slate-800 p-1">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={logoFile.url} alt="Brand logo preview" className="max-h-full max-w-full object-contain" />
+                      </span>
+                      <span className="min-w-0 flex-1 truncate text-[11px] text-slate-300">{logoFile.file.name}</span>
+                      <button
+                        type="button"
+                        onClick={removeLogo}
+                        aria-label="Remove brand logo"
+                        className={`${focusRing} flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-800 text-slate-300 transition hover:bg-red-500 hover:text-white`}
+                      >
+                        <IconTrash className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => logoInputRef.current?.click()}
+                      className={`${focusRing} flex w-full items-center gap-2 rounded-xl border border-dashed border-slate-700 bg-slate-950/40 px-3 py-2.5 text-left text-xs text-slate-300 transition hover:border-emerald-400/60 hover:bg-emerald-400/[0.05]`}
+                    >
+                      <IconUpload className="h-4 w-4 shrink-0 text-emerald-300" />
+                      <span className="min-w-0 flex-1 truncate">Upload logo · transparent PNG recommended</span>
+                    </button>
+                  )}
+                  <input
+                    ref={logoInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    className="hidden"
+                    onChange={(event) => {
+                      setLogo(event.target.files?.[0] ?? null);
+                      event.target.value = "";
+                    }}
+                  />
+                </div>
+              </div>
+
               <div ref={pricingSectionRef} className="scroll-mt-6">
                 <SectionLabel step="03" title="Pricing & discount" hint="Optional" />
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-[88px_minmax(0,1fr)_minmax(0,1fr)] sm:gap-2">
@@ -1260,6 +1493,16 @@ export default function Home() {
                       />
                     </button>
                   </div>
+                  <p className="mt-2 text-[10px] leading-relaxed text-slate-500">
+                    Studio Mode (off) composites your exact product cutout. Lifestyle Mode (on) generates an AI background
+                    scene when available and may alter context, so review the result before publishing.
+                  </p>
+                  {isInteractive && (
+                    <p className="mt-2 rounded-lg border border-amber-400/25 bg-amber-400/[0.07] px-2.5 py-2 text-[10px] leading-relaxed text-amber-200/90">
+                      AI lifestyle scene generation is enabled. If the image provider is unavailable, a local scene is
+                      composed with your exact product cutout instead.
+                    </p>
+                  )}
 
                   <div className={`grid transition-all duration-300 ${isInteractive ? "mt-3 grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}>
                     <div className="overflow-hidden">
@@ -1349,8 +1592,12 @@ export default function Home() {
               </div>
 
               <div>
-                <SectionLabel step="05" title="Creative style" hint={style === "auto" ? "Recommended" : undefined} />
-                <div className="-mx-1 -my-1 flex snap-x snap-mandatory gap-1.5 overflow-x-auto px-1 py-1 pb-2 sm:mx-0 sm:my-0 sm:grid sm:grid-cols-6 sm:overflow-visible sm:px-0 sm:py-0 sm:pb-0">
+                <SectionLabel
+                  step="05"
+                  title="Creative style"
+                  hint={style === "auto" ? "Recommended" : TEMPLATE_LABELS[style]}
+                />
+                <div className="-mx-1 -my-1 flex snap-x snap-mandatory gap-1.5 overflow-x-auto px-1 py-1 pb-2 sm:mx-0 sm:my-0 sm:grid sm:grid-cols-3 sm:overflow-visible sm:px-0 sm:py-0 sm:pb-0">
                   {STYLES.map((item) => {
                     const selected = style === item.key;
                     return (
@@ -1392,6 +1639,76 @@ export default function Home() {
                 <p className="mt-2 text-[11px] leading-relaxed text-slate-400">
                   {STYLES.find((item) => item.key === style)?.hint}
                 </p>
+                <div className={`${subPanelClass} mt-3 space-y-3`}>
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-medium text-slate-200">Accent color · Optional</p>
+                      <p className="mt-0.5 text-[10px] text-slate-500">Overrides the template&apos;s signature highlight.</p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <label
+                        className={`${focusRing} relative flex h-8 w-9 cursor-pointer items-center justify-center overflow-hidden rounded-lg border border-slate-700`}
+                        style={{ backgroundColor: accentColor || undefined }}
+                        title="Pick accent color"
+                      >
+                        {!accentColor && (
+                          <span className="pointer-events-none text-[9px] font-semibold text-slate-400">Auto</span>
+                        )}
+                        <input
+                          type="color"
+                          aria-label="Accent color"
+                          value={accentColor || "#c9a45c"}
+                          onChange={(event) => setAccentColor(event.target.value)}
+                          className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                        />
+                      </label>
+                      {accentColor && (
+                        <button
+                          type="button"
+                          onClick={() => setAccentColor("")}
+                          className={`${focusRing} rounded-lg border border-slate-700 px-2 py-1.5 text-[10px] text-slate-400 transition hover:border-slate-500 hover:text-slate-100`}
+                        >
+                          Reset
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-xs font-medium text-slate-200" htmlFor="product-scale">Product size</label>
+                      <span className="text-[10px] tabular-nums text-slate-400">
+                        {Math.round(productScale * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      id="product-scale"
+                      type="range"
+                      min={0.7}
+                      max={1.15}
+                      step={0.01}
+                      value={productScale}
+                      onChange={(event) => setProductScale(Number(event.target.value))}
+                      className="mt-2 h-1.5 w-full cursor-pointer accent-emerald-400"
+                    />
+                    <div className="mt-1 flex justify-between text-[9px] text-slate-500">
+                      <span>Smaller subject</span>
+                      <span>Larger subject</span>
+                    </div>
+                  </div>
+                  <div>
+                    <label className={labelClass} htmlFor="product-position">Product position</label>
+                    <select
+                      id="product-position"
+                      className={inputClass}
+                      value={productPosition}
+                      onChange={(event) => setProductPosition(event.target.value as ProductPosition)}
+                    >
+                      {POSITIONS.map((item) => (
+                        <option key={item.key} value={item.key}>{item.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
               </div>
 
               <div>
@@ -1423,7 +1740,53 @@ export default function Home() {
                       ))}
                     </select>
                   </div>
+                  {platform === "custom" && (
+                    <>
+                      <div>
+                        <label className={labelClass} htmlFor="custom-width">Width (px)</label>
+                        <input
+                          id="custom-width"
+                          type="number"
+                          min={400}
+                          max={2400}
+                          step={1}
+                          inputMode="numeric"
+                          className={inputClass}
+                          value={customWidth}
+                          onChange={(event) => setCustomWidth(event.target.value)}
+                        />
+                      </div>
+                      <div>
+                        <label className={labelClass} htmlFor="custom-height">Height (px)</label>
+                        <input
+                          id="custom-height"
+                          type="number"
+                          min={400}
+                          max={2400}
+                          step={1}
+                          inputMode="numeric"
+                          className={inputClass}
+                          value={customHeight}
+                          onChange={(event) => setCustomHeight(event.target.value)}
+                        />
+                      </div>
+                    </>
+                  )}
                 </div>
+                <label className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-700/80 bg-slate-950/40 px-3 py-2.5">
+                  <input
+                    type="checkbox"
+                    checked={highRes}
+                    onChange={(event) => setHighRes(event.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-900 accent-emerald-400"
+                  />
+                  <span>
+                    <span className="block text-xs font-medium text-slate-200">High-resolution export</span>
+                    <span className="mt-0.5 block text-[10px] leading-relaxed text-slate-500">
+                      Adds upscaled 2× PNG and JPG files (up to 4096 px on the long edge).
+                    </span>
+                  </span>
+                </label>
               </div>
 
               {error && (
@@ -1581,6 +1944,27 @@ export default function Home() {
                   </div>
                 </div>
               ) : !afterUrl ? (
+                error && !busy ? (
+                  <div
+                    role="alert"
+                    className="relative flex min-h-[min(58vh,540px)] flex-col items-center justify-center overflow-hidden rounded-xl border border-red-400/30 bg-gradient-to-b from-red-950/30 via-slate-950/40 to-slate-950/60 px-6 text-center"
+                  >
+                    <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-red-400/30 bg-red-500/10 text-2xl font-bold text-red-300">
+                      !
+                    </div>
+                    <h3 className="mt-4 text-base font-semibold tracking-tight text-white">Generation failed</h3>
+                    <p className="mt-2 max-w-sm text-xs leading-relaxed text-red-200 sm:text-[13px]">{error}</p>
+                    <button
+                      type="button"
+                      onClick={handleGenerate}
+                      disabled={busy}
+                      className={`${focusRing} mt-4 inline-flex items-center gap-1.5 rounded-lg bg-emerald-400 px-3 py-2 text-xs font-bold text-slate-950 transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-60`}
+                    >
+                      <IconRefresh />
+                      Try again
+                    </button>
+                  </div>
+                ) : (
                 <div className="relative flex h-[min(58vh,540px)] flex-col items-center justify-center overflow-hidden rounded-xl border border-slate-800/80 bg-gradient-to-b from-slate-900/50 via-slate-950/30 to-emerald-950/10 px-6 text-center">
                   <div
                     className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(148,163,184,0.10)_1px,transparent_1px)] [background-size:22px_22px] [mask-image:radial-gradient(ellipse_at_center,black,transparent_72%)]"
@@ -1617,6 +2001,7 @@ export default function Home() {
                     </div>
                   </div>
                 </div>
+                )
               ) : (
                 <div className="flex min-h-[min(62vh,560px)] items-center justify-center">
                   <div className="relative overflow-hidden rounded-xl ring-1 ring-slate-700" style={comparisonStyle}>
@@ -1682,10 +2067,199 @@ export default function Home() {
                         </p>
                       </div>
                     )}
+                    {previewStale && (
+                      <div
+                        role="alert"
+                        className="absolute inset-0 z-40 flex flex-col items-center justify-center gap-2 bg-slate-950/75 px-5 text-center backdrop-blur-[1px]"
+                      >
+                        <span className="flex h-10 w-10 items-center justify-center rounded-full border border-red-400/40 bg-red-500/15 text-lg font-bold text-red-300">
+                          !
+                        </span>
+                        <p className="text-xs font-semibold text-white">Latest generation failed</p>
+                        <p className="max-w-xs text-[11px] leading-relaxed text-red-200">{error}</p>
+                        <p className="text-[10px] font-medium uppercase tracking-[.14em] text-slate-400">
+                          Showing previous result
+                        </p>
+                        <button
+                          type="button"
+                          onClick={handleGenerate}
+                          disabled={busy}
+                          className={`${focusRing} mt-1 inline-flex items-center gap-1.5 rounded-lg bg-emerald-400 px-3 py-1.5 text-[11px] font-bold text-slate-950 transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-60`}
+                        >
+                          <IconRefresh />
+                          Try again
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
             </div>
+
+            {result && (
+              <div className="mt-3 space-y-3">
+                <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-medium text-slate-300">
+                  <span className="rounded-full border border-slate-700/80 bg-slate-900/60 px-2.5 py-1">
+                    {result.template_label || TEMPLATE_LABELS[result.template ?? ""] || "Custom template"}
+                  </span>
+                  {result.width && result.height && (
+                    <span className="rounded-full border border-slate-700/80 bg-slate-900/60 px-2.5 py-1 tabular-nums">
+                      {result.width} × {result.height} px
+                    </span>
+                  )}
+                  <span
+                    className={`rounded-full border px-2.5 py-1 ${
+                      result.mode === "generated_lifestyle"
+                        ? "border-amber-400/30 bg-amber-400/10 text-amber-200"
+                        : "border-emerald-400/30 bg-emerald-400/10 text-emerald-200"
+                    }`}
+                  >
+                    {result.mode === "generated_lifestyle" ? "Lifestyle mode" : "Studio mode"}
+                  </span>
+                  {result.identity?.authoritative_brand && (
+                    <span className="rounded-full border border-slate-700/80 bg-slate-900/60 px-2.5 py-1">
+                      Brand · <span className="font-semibold text-slate-100">{result.identity.authoritative_brand}</span>
+                    </span>
+                  )}
+                </div>
+
+                {result.mode === "generated_lifestyle" && (
+                  <div className="rounded-xl border border-amber-400/25 bg-amber-400/[0.07] px-3 py-2.5 text-[11px] leading-relaxed text-amber-100/90">
+                    AI lifestyle background detected. The product cutout is preserved, but generated context can differ
+                    from the original product — review before publishing.
+                  </div>
+                )}
+
+                {exportLinks.length > 0 && (
+                  <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-[10px] font-semibold uppercase tracking-[.14em] text-slate-400">
+                        Exports
+                      </p>
+                      <span className="text-[10px] text-slate-500">
+                        PNG · JPG{result.high_res_url || result.high_res_jpeg_url ? " · High-res" : ""}
+                      </span>
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {exportLinks.map((item) => {
+                        const key = item.format;
+                        const extension = exportExtension(item);
+                        const busyItem = downloadingKey === key;
+                        return (
+                          <button
+                            key={`${key}-${item.url}`}
+                            type="button"
+                            disabled={isDownloading || busy}
+                            onClick={() =>
+                              downloadExport(
+                                item.url,
+                                `ad-bloom-${jobId || Date.now()}-${item.format}.${extension}`,
+                                key,
+                              )
+                            }
+                            className={`${focusRing} inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/70 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-emerald-400/40 hover:text-white disabled:cursor-not-allowed disabled:opacity-50`}
+                          >
+                            <IconDownload className="h-3.5 w-3.5" />
+                            {busyItem ? "Preparing…" : item.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {result.identity?.brand_conflict_detected && (
+                  <div className="rounded-xl border border-sky-400/25 bg-sky-400/[0.06] px-3 py-2.5 text-[11px] leading-relaxed text-sky-100/90">
+                    Brand conflict checked: the visible product branding was treated as authoritative, and conflicting
+                    names were removed from copy.
+                  </div>
+                )}
+
+                {result.warnings && result.warnings.length > 0 && (
+                  <div className="rounded-xl border border-amber-400/25 bg-amber-400/[0.07] px-3 py-2.5">
+                    <p className="text-[10px] font-semibold uppercase tracking-[.14em] text-amber-300">
+                      Warnings
+                    </p>
+                    <ul className="mt-1.5 space-y-1 text-[11px] leading-relaxed text-amber-100/90">
+                      {result.warnings.map((warning, index) => (
+                        <li key={`${warning}-${index}`} className="flex gap-1.5">
+                          <span aria-hidden="true">•</span>
+                          <span>{warning}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {result.validation && (
+                  <details className="group rounded-xl border border-slate-800 bg-slate-900/40 p-3">
+                    <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2">
+                      <span className="text-[10px] font-semibold uppercase tracking-[.14em] text-slate-400">
+                        Quality validation
+                      </span>
+                      <span className="flex items-center gap-2 text-[11px]">
+                        <span
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                            result.validation.passed
+                              ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-300"
+                              : "border-red-400/30 bg-red-400/10 text-red-300"
+                          }`}
+                        >
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              result.validation.passed ? "bg-emerald-400" : "bg-red-400"
+                            }`}
+                          />
+                          {result.validation.passed ? "Passed" : "Needs review"}
+                        </span>
+                        <span className="rounded-full border border-slate-700 bg-slate-900/70 px-2 py-0.5 font-mono text-[10px] text-slate-300">
+                          {Math.round(result.validation.score)}/100
+                        </span>
+                        <span className="text-[10px] text-slate-500 transition group-open:rotate-180" aria-hidden="true">
+                          ▾
+                        </span>
+                      </span>
+                    </summary>
+                    {result.validation.errors.length > 0 && (
+                      <ul className="mt-2 space-y-1 rounded-lg border border-red-400/20 bg-red-500/10 px-2.5 py-2 text-[11px] leading-relaxed text-red-200">
+                        {result.validation.errors.map((item, index) => (
+                          <li key={`${item}-${index}`}>{item}</li>
+                        ))}
+                      </ul>
+                    )}
+                    {result.validation.checks.length > 0 && (
+                      <ul className="mt-2 grid gap-1.5 sm:grid-cols-2">
+                        {result.validation.checks.map((check) => (
+                          <li
+                            key={check.id}
+                            className="flex items-start gap-2 rounded-lg border border-slate-800/80 bg-slate-950/40 px-2.5 py-2"
+                          >
+                            <span
+                              className={`mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full text-[8px] font-bold ${
+                                check.status === "pass"
+                                  ? "bg-emerald-400/20 text-emerald-300"
+                                  : check.status === "warn"
+                                    ? "bg-amber-400/20 text-amber-300"
+                                    : "bg-red-400/20 text-red-300"
+                              }`}
+                              aria-hidden="true"
+                            >
+                              {check.status === "pass" ? "✓" : check.status === "warn" ? "!" : "×"}
+                            </span>
+                            <span className="min-w-0">
+                              <span className="block text-[11px] font-medium text-slate-200">{check.label}</span>
+                              <span className="mt-0.5 block break-words text-[10px] leading-relaxed text-slate-500">
+                                {check.detail}
+                              </span>
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </details>
+                )}
+              </div>
+            )}
 
             {result && (
               <>
@@ -1747,6 +2321,33 @@ export default function Home() {
                         onChange={(event) => setCaption(event.target.value)}
                       />
                     </label>
+                    {result.supporting_text && (
+                      <div className="mt-2.5 rounded-lg border border-slate-800 bg-slate-950/40 px-3 py-2">
+                        <p className="text-[10px] font-semibold uppercase tracking-[.14em] text-slate-500">
+                          Supporting line on ad
+                        </p>
+                        <p dir="auto" className="mt-1 text-[11px] leading-relaxed text-slate-300">
+                          {result.supporting_text}
+                        </p>
+                      </div>
+                    )}
+                    {result.key_selling_points && result.key_selling_points.length > 0 && (
+                      <div className="mt-2.5">
+                        <p className="text-[10px] font-semibold uppercase tracking-[.14em] text-slate-500">
+                          Key selling points
+                        </p>
+                        <div className="mt-1.5 flex flex-wrap gap-1.5">
+                          {result.key_selling_points.map((point) => (
+                            <span
+                              key={point}
+                              className="rounded-full border border-emerald-400/20 bg-emerald-400/[0.07] px-2.5 py-1 text-[10px] text-emerald-100/90"
+                            >
+                              {point}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </CopyCard>
 
                   {result.professional_description && (
@@ -1989,51 +2590,112 @@ function StyleArtifact({ kind }: { kind: StyleKey }) {
     );
   }
 
-  if (kind === "festive") {
+  if (kind === "premium_studio") {
     return (
       <svg viewBox="0 0 120 64" preserveAspectRatio="xMidYMid slice" className="h-full w-full" aria-hidden="true">
-        <rect width="120" height="64" fill="#3b0a18" />
-        <circle cx="16" cy="10" r="26" fill="#f59e0b" opacity=".22" />
-        <circle cx="106" cy="56" r="28" fill="#ef4444" opacity=".32" />
-        <circle cx="94" cy="13" r="5" fill="#fbbf24" opacity=".9" />
-        <circle cx="26" cy="48" r="3.5" fill="#34d399" opacity=".9" />
-        <circle cx="76" cy="42" r="2" fill="#fbbf24" opacity=".8" />
-        <path d="M60 24l2 5.6 5.6 2-5.6 2L60 39l-2-5.4-5.6-2 5.6-2L60 24Z" fill="#fde68a" opacity=".95" />
+        <defs>
+          <linearGradient id="artifact-studio" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#d8cfc2" />
+            <stop offset="100%" stopColor="#8a7765" />
+          </linearGradient>
+        </defs>
+        <rect width="120" height="64" fill="url(#artifact-studio)" />
+        <ellipse cx="60" cy="51" rx="36" ry="7" fill="#3b2f25" opacity=".35" />
+        <rect x="38" y="39" width="44" height="8" rx="3" fill="#efe8df" opacity=".9" />
+        <circle cx="60" cy="25" r="13" fill="#f8f3ec" opacity=".85" />
+        <circle cx="60" cy="25" r="8" fill="#c9a45c" opacity=".75" />
       </svg>
     );
   }
 
-  if (kind === "minimal") {
+  if (kind === "minimalist") {
     return (
       <svg viewBox="0 0 120 64" preserveAspectRatio="xMidYMid slice" className="h-full w-full" aria-hidden="true">
-        <rect width="120" height="64" fill="#f1ede4" />
-        <rect x="8" y="8" width="104" height="48" fill="none" stroke="#3f3f46" strokeOpacity=".35" strokeWidth=".8" />
-        <circle cx="60" cy="32" r="13" fill="none" stroke="#3f3f46" strokeOpacity=".55" strokeWidth="1.2" />
-        <line x1="60" y1="25" x2="60" y2="39" stroke="#3f3f46" strokeOpacity=".5" strokeWidth="1" />
-        <line x1="53" y1="32" x2="67" y2="32" stroke="#3f3f46" strokeOpacity=".5" strokeWidth="1" />
-        <circle cx="96" cy="18" r="1.5" fill="#3f3f46" opacity=".35" />
+        <rect width="120" height="64" fill="#f3efe7" />
+        <rect x="8" y="8" width="104" height="48" fill="none" stroke="#3f3f46" strokeOpacity=".3" strokeWidth=".8" />
+        <circle cx="60" cy="30" r="12" fill="none" stroke="#3f3f46" strokeOpacity=".5" strokeWidth="1.1" />
+        <line x1="60" y1="24" x2="60" y2="36" stroke="#3f3f46" strokeOpacity=".45" strokeWidth="1" />
+        <line x1="54" y1="30" x2="66" y2="30" stroke="#3f3f46" strokeOpacity=".45" strokeWidth="1" />
+        <line x1="38" y1="48" x2="82" y2="48" stroke="#3f3f46" strokeOpacity=".35" strokeWidth="1.4" />
       </svg>
     );
   }
 
-  if (kind === "sale") {
+  if (kind === "ecommerce") {
     return (
       <svg viewBox="0 0 120 64" preserveAspectRatio="xMidYMid slice" className="h-full w-full" aria-hidden="true">
-        <rect width="120" height="64" fill="#b91c1c" />
-        <path d="M-8 48L128 14v18L-8 66Z" fill="#fde047" opacity=".92" />
-        <circle cx="60" cy="30" r="15" fill="#fff" opacity=".95" />
-        <text x="60" y="36" textAnchor="middle" fontSize="17" fontWeight="800" fill="#b91c1c">%</text>
+        <rect width="120" height="64" fill="#eef2f7" />
+        <rect x="60" y="7" width="53" height="50" rx="5" fill="#ffffff" stroke="#cbd5e1" strokeWidth=".8" />
+        <rect x="66" y="15" width="28" height="3" rx="1.5" fill="#1e293b" opacity=".7" />
+        <rect x="66" y="23" width="38" height="2" rx="1" fill="#64748b" opacity=".5" />
+        <rect x="66" y="30" width="20" height="4" rx="2" fill="#2563eb" opacity=".7" />
+        <rect x="66" y="42" width="34" height="8" rx="4" fill="#0f172a" opacity=".85" />
+        <rect x="15" y="22" width="32" height="24" rx="5" fill="#cbd5e1" opacity=".8" />
+        <circle cx="31" cy="34" r="8" fill="#64748b" opacity=".45" />
+      </svg>
+    );
+  }
+
+  if (kind === "bold_promo") {
+    return (
+      <svg viewBox="0 0 120 64" preserveAspectRatio="xMidYMid slice" className="h-full w-full" aria-hidden="true">
+        <rect width="120" height="64" fill="#dc2626" />
+        <path d="M-8 50L128 12v20L-8 68Z" fill="#fde047" opacity=".95" />
+        <circle cx="92" cy="16" r="17" fill="#fef08a" stroke="#fff" strokeWidth="1.5" />
+        <text x="92" y="21" textAnchor="middle" fontSize="12" fontWeight="800" fill="#b91c1c">-30%</text>
+        <rect x="14" y="14" width="38" height="6" rx="2" fill="#fff" opacity=".95" />
+        <rect x="14" y="25" width="24" height="4" rx="2" fill="#fecaca" opacity=".95" />
+      </svg>
+    );
+  }
+
+  if (kind === "seasonal") {
+    return (
+      <svg viewBox="0 0 120 64" preserveAspectRatio="xMidYMid slice" className="h-full w-full" aria-hidden="true">
+        <rect width="120" height="64" fill="#062b22" />
+        <circle cx="18" cy="12" r="24" fill="#f59e0b" opacity=".18" />
+        <circle cx="104" cy="54" r="26" fill="#10b981" opacity=".2" />
+        <rect x="8" y="7" width="104" height="50" fill="none" stroke="#d4af37" strokeOpacity=".65" strokeWidth="1.1" />
+        <circle cx="92" cy="17" r="3" fill="#fde68a" />
+        <circle cx="30" cy="48" r="2" fill="#fde68a" opacity=".8" />
+        <path d="M60 22l2.2 7.4L70 32l-7.8 2.4L60 42l-2.2-7.6L50 32l7.8-2.6L60 22Z" fill="#fde68a" opacity=".95" />
+      </svg>
+    );
+  }
+
+  if (kind === "social") {
+    return (
+      <svg viewBox="0 0 120 64" preserveAspectRatio="xMidYMid slice" className="h-full w-full" aria-hidden="true">
+        <defs>
+          <linearGradient id="artifact-social" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#7c3aed" />
+            <stop offset="55%" stopColor="#db2777" />
+            <stop offset="100%" stopColor="#fb923c" />
+          </linearGradient>
+        </defs>
+        <rect width="120" height="64" fill="url(#artifact-social)" />
+        <circle cx="92" cy="44" r="22" fill="rgba(255,255,255,.16)" />
+        <circle cx="24" cy="16" r="12" fill="rgba(255,255,255,.14)" />
+        <rect x="36" y="24" width="48" height="14" rx="7" fill="#fff" opacity=".92" />
+        <circle cx="60" cy="31" r="4" fill="#db2777" />
       </svg>
     );
   }
 
   return (
     <svg viewBox="0 0 120 64" preserveAspectRatio="xMidYMid slice" className="h-full w-full" aria-hidden="true">
-      <rect width="120" height="64" fill="#0d2a1b" />
-      <circle cx="90" cy="15" r="15" fill="#fde68a" opacity=".85" />
-      <path d="M0 46Q28 24 58 44T120 32V64H0Z" fill="#15803d" opacity=".85" />
-      <path d="M0 56Q34 40 68 53T120 47V64H0Z" fill="#166534" />
-      <path d="M24 48c8-12 16-12 24 0-8 2-16 2-24 0Z" fill="#22c55e" opacity=".5" />
+      <defs>
+        <linearGradient id="artifact-lifestyle" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#bae6fd" />
+          <stop offset="55%" stopColor="#fde68a" />
+          <stop offset="100%" stopColor="#86a36b" />
+        </linearGradient>
+      </defs>
+      <rect width="120" height="64" fill="url(#artifact-lifestyle)" />
+      <circle cx="94" cy="14" r="10" fill="#fef3c7" opacity=".95" />
+      <path d="M0 42Q30 28 62 42T120 36V64H0Z" fill="#4d7c4b" opacity=".85" />
+      <path d="M0 52Q38 40 74 52T120 47V64H0Z" fill="#365f3b" opacity=".95" />
+      <rect x="44" y="27" width="32" height="20" rx="5" fill="#fff7ed" opacity=".8" />
     </svg>
   );
 }

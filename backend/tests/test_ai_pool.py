@@ -21,8 +21,9 @@ class FakeProvider(AIProvider):
     def is_available(self):
         return True
 
-    def generate_text(self, prompt):
+    def generate_text(self, prompt, images=None):
         self.calls += 1
+        self.last_images = images
         if callable(self.behavior):
             return self.behavior(prompt)
         if self.behavior == "rate_limit":
@@ -116,7 +117,7 @@ def test_all_providers_fail_returns_none():
 
 
 def test_usage_tracking_and_cost():
-    provider = FakeProvider("gemini", 1, ["text"], model="gemini-3.6-flash")
+    provider = FakeProvider("gemini", 1, ["text"], model="gemini-3.5-flash-lite")
     pool = make_pool([provider])
     pool.execute("marketing_content", request={"prompt": "hello world"})
     stats = pool.tracker.stats()
@@ -136,7 +137,8 @@ def test_resolve_providers_reads_env(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "k")
     resolved = resolve_providers()
     assert resolved["gemini"].available is True
-    assert resolved["gemini"].model == "gemini-3.6-flash"
+    assert resolved["gemini"].model == "gemini-3.5-flash-lite"
+    assert resolved["gemini"].image_model == "gemini-nano-banana-3"
     assert resolved["cloudflare"].available is False
 
 
@@ -181,3 +183,83 @@ def test_generate_lifestyle_image(monkeypatch):
     monkeypatch.setattr(services, "get_pool", lambda: FakePool())
     result = services.generate_lifestyle_image("a beach scene", size="16:9")
     assert result == b"fake-image-bytes"
+
+
+def test_vision_images_are_passed_to_provider():
+    vision = FakeProvider("vision", 1, ["vision"])
+    pool = make_pool([vision])
+    images = [{"mime_type": "image/jpeg", "data": "abc"}]
+    result = pool.execute("product_understanding", request={"prompt": "describe", "images": images})
+    assert result is not None
+    assert vision.last_images == images
+
+
+def test_image_cache_key_distinguishes_image_data():
+    vision = FakeProvider("vision", 1, ["vision"])
+    pool = make_pool([vision])
+    request_a = {"prompt": "describe", "images": [{"mime_type": "image/jpeg", "data": "aaa"}]}
+    request_b = {"prompt": "describe", "images": [{"mime_type": "image/jpeg", "data": "bbb"}]}
+    assert pool.execute("product_understanding", request=request_a) is not None
+    assert pool.execute("product_understanding", request=request_a) is not None
+    assert vision.calls == 1
+    assert pool.execute("product_understanding", request=request_b) is not None
+    assert vision.calls == 2
+
+
+def test_image_rate_limit_does_not_cooldown_text_tasks():
+    class TextAndImageProvider(FakeProvider):
+        def __init__(self):
+            super().__init__("mixed", 1, ["text", "image"])
+
+        def generate_image(self, prompt, size=None):
+            raise RateLimitError(60)
+
+    mixed = TextAndImageProvider()
+    pool = make_pool([mixed])
+    assert pool.execute("lifestyle_image_generation", request={"prompt": "scene"}) is None
+    assert pool.tracker.is_on_cooldown("mixed:image")
+    assert not pool.tracker.is_on_cooldown("mixed")
+    assert pool.execute("marketing_content", request={"prompt": "copy"}) == "mixed:copy"
+
+
+def test_cloudflare_requires_account_id(monkeypatch):
+    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "token")
+    monkeypatch.delenv("CLOUDFLARE_ACCOUNT_ID", raising=False)
+    resolved = resolve_providers()
+    assert resolved["cloudflare"].available is False
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "account")
+    resolved = resolve_providers()
+    assert resolved["cloudflare"].available is True
+
+
+def test_generate_ad_copy_bilingual_uses_bilingual_task(monkeypatch):
+    import app.ai.services as services
+
+    seen = {}
+
+    class FakePool:
+        def execute(self, task_name, request=None):
+            seen["task"] = task_name
+            seen["prompt"] = request["prompt"]
+            return (
+                '{"headline":"Naya","caption":"Caption","professional_description":"Desc",'
+                '"hashtags":["Sale","#Quality"],"seo_keywords":["shoe","running shoe"],'
+                '"cta":"Buy","badge":"AUTO COLLECTION"}'
+            )
+
+    monkeypatch.setattr(services, "get_pool", lambda: FakePool())
+    data = services.generate_ad_copy(
+        "Shoe",
+        "sale",
+        "daraz_listing",
+        "bilingual",
+        raw_description="lightweight running shoe",
+        product_analysis={"key_features": ["breathable"]},
+        pricing={"discount_badge": "20% OFF", "currency": "PKR"},
+    )
+    assert seen["task"] == "bilingual_content"
+    assert "professional_description" in seen["prompt"]
+    assert "20% OFF" in seen["prompt"]
+    assert "lightweight running shoe" in seen["prompt"]
+    assert data["hashtags"] == ["#Sale", "#Quality"]
+    assert data["seo_keywords"] == ["shoe", "running shoe"]

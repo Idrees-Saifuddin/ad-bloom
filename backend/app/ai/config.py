@@ -1,6 +1,6 @@
 import os
 from dataclasses import dataclass
-from typing import Dict, Optional
+from typing import Dict, Optional, Tuple
 
 
 @dataclass(frozen=True)
@@ -53,6 +53,9 @@ class ProviderSpec:
     capabilities: frozenset
     priority: int
     optional: bool = False
+    extra_envs: Tuple[str, ...] = ()
+    image_model_env: Optional[str] = None
+    default_image_model: Optional[str] = None
 
 
 PROVIDER_SPECS: list = [
@@ -60,15 +63,17 @@ PROVIDER_SPECS: list = [
         "gemini",
         "GEMINI_API_KEY",
         "GEMINI_MODEL",
-        "gemini-3.6-flash",
+        "gemini-3.5-flash-lite",
         frozenset({"text", "vision", "image"}),
         10,
+        image_model_env="GEMINI_IMAGE_MODEL",
+        default_image_model="gemini-nano-banana-3",
     ),
     ProviderSpec(
         "groq",
         "GROQ_API_KEY",
         "GROQ_MODEL",
-        "llama-3.1-8b-instant",
+        "openai/gpt-oss-20b",
         frozenset({"text"}),
         20,
     ),
@@ -76,7 +81,7 @@ PROVIDER_SPECS: list = [
         "openrouter",
         "OPENROUTER_API_KEY",
         "OPENROUTER_MODEL",
-        "google/gemini-2.5-flash",
+        "google/gemini-3.5-flash-lite",
         frozenset({"text", "vision"}),
         30,
     ),
@@ -84,10 +89,11 @@ PROVIDER_SPECS: list = [
         "cloudflare",
         "CLOUDFLARE_API_TOKEN",
         "CLOUDFLARE_WORKERS_MODEL",
-        "@cf/aiproxy/gemini-2.5-flash",
+        "@cf/aiproxy/gemini-3.5-flash-lite",
         frozenset({"text"}),
         40,
         optional=True,
+        extra_envs=("CLOUDFLARE_ACCOUNT_ID",),
     ),
 ]
 
@@ -100,6 +106,8 @@ class ProviderConfig:
     capabilities: frozenset
     priority: int
     available: bool
+    image_model: Optional[str] = None
+    account_id: Optional[str] = None
 
 
 def resolve_providers() -> Dict[str, ProviderConfig]:
@@ -108,12 +116,19 @@ def resolve_providers() -> Dict[str, ProviderConfig]:
         api_key = os.getenv(spec.api_key_env) if spec.api_key_env else None
         model_env = os.getenv(spec.model_env) if spec.model_env else None
         model = model_env or spec.default_model
+        image_model = None
+        if spec.image_model_env:
+            image_model = os.getenv(spec.image_model_env) or spec.default_image_model
+        account_id = os.getenv("CLOUDFLARE_ACCOUNT_ID") if "CLOUDFLARE_ACCOUNT_ID" in spec.extra_envs else None
+        available = bool(api_key) and all(os.getenv(env_name) for env_name in spec.extra_envs)
         resolved[spec.name] = ProviderConfig(
             name=spec.name,
             api_key=api_key,
             model=model,
             capabilities=spec.capabilities,
             priority=spec.priority,
-            available=bool(api_key),
+            available=available,
+            image_model=image_model,
+            account_id=account_id,
         )
     return resolved

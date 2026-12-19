@@ -1,5 +1,6 @@
 import base64
-from typing import Any, Dict, Optional, Tuple
+import os
+from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
@@ -21,22 +22,34 @@ class RateLimitError(ProviderError):
 
 
 RATE_LIMIT_MARKERS = ("rate limit", "rate_limit", "too many requests", "quota exceeded")
-DEFAULT_TIMEOUT = 30
+DEFAULT_TIMEOUT = float(os.getenv("AI_PROVIDER_TIMEOUT", "15"))
+IMAGE_TIMEOUT = float(os.getenv("AI_IMAGE_TIMEOUT", "60"))
+MAX_OUTPUT_TOKENS = int(os.getenv("AI_MAX_OUTPUT_TOKENS", "2048"))
 
 
 def _is_rate_limit_response(resp: requests.Response) -> bool:
     if resp.status_code == 429:
         return True
     try:
-        text = resp.text[:200].lower()
+        text = resp.text[:300].lower()
     except Exception:
         return False
     return any(marker in text for marker in RATE_LIMIT_MARKERS)
 
 
-def _post(url: str, headers: Dict[str, str], payload: Dict[str, Any]) -> requests.Response:
+def _post(
+    url: str,
+    headers: Dict[str, str],
+    payload: Dict[str, Any],
+    timeout: Optional[float] = None,
+) -> requests.Response:
     try:
-        resp = requests.post(url, headers=headers, json=payload, timeout=DEFAULT_TIMEOUT)
+        resp = requests.post(
+            url,
+            headers=headers,
+            json=payload,
+            timeout=timeout or DEFAULT_TIMEOUT,
+        )
     except requests.RequestException as exc:
         raise ProviderUnavailable(str(exc)) from exc
     if _is_rate_limit_response(resp):
@@ -59,30 +72,78 @@ def extract_image_payload(data: Any) -> Optional[Dict[str, Any]]:
     if not isinstance(data, dict):
         return None
     output = data.get("output")
-    if not isinstance(output, dict):
-        return None
-    images = output.get("images")
-    if images is None and isinstance(output.get("image"), (dict, str)):
-        images = [output]
-    if not images:
-        return None
-    for img in images:
-        if not isinstance(img, dict) or img.get("image") is None:
-            continue
-        raw = img["image"]
-        if isinstance(raw, str) and raw.startswith("data:"):
-            mime, _, b64 = raw.partition(",")
-            try:
-                return {"bytes": base64.b64decode(b64), "mime_type": mime or "image/png"}
-            except Exception:
+    if isinstance(output, dict):
+        images = output.get("images")
+        if images is None and isinstance(output.get("image"), (dict, str)):
+            images = [output]
+        for img in images or []:
+            if not isinstance(img, dict) or img.get("image") is None:
                 continue
-        if isinstance(raw, dict):
-            mime = raw.get("mimeType") or "image/png"
+            raw = img["image"]
+            if isinstance(raw, str) and raw.startswith("data:"):
+                mime, _, b64 = raw.partition(",")
+                try:
+                    return {"bytes": base64.b64decode(b64), "mime_type": mime or "image/png"}
+                except Exception:
+                    continue
+            if isinstance(raw, dict):
+                mime = raw.get("mimeType") or "image/png"
+                try:
+                    return {"bytes": base64.b64decode(raw.get("data", "")), "mime_type": mime}
+                except Exception:
+                    continue
+
+    for candidate in data.get("candidates") or []:
+        content = candidate.get("content") if isinstance(candidate, dict) else None
+        for part in (content or {}).get("parts") or []:
+            if not isinstance(part, dict):
+                continue
+            inline = part.get("inlineData") or part.get("inline_data")
+            if isinstance(inline, dict) and inline.get("data"):
+                mime = inline.get("mimeType") or inline.get("mime_type") or "image/png"
+                try:
+                    return {"bytes": base64.b64decode(inline["data"]), "mime_type": mime}
+                except Exception:
+                    continue
+            if isinstance(part.get("image"), dict):
+                raw = part["image"]
+                try:
+                    return {
+                        "bytes": base64.b64decode(raw.get("data", "")),
+                        "mime_type": raw.get("mimeType") or "image/png",
+                    }
+                except Exception:
+                    continue
+
+    for prediction in data.get("predictions") or []:
+        if not isinstance(prediction, dict):
+            continue
+        raw = prediction.get("bytesBase64Encoded") or prediction.get("image")
+        if isinstance(raw, str) and raw:
+            mime = prediction.get("mimeType") or "image/png"
             try:
-                return {"bytes": base64.b64decode(raw.get("data", "")), "mime_type": mime}
+                return {"bytes": base64.b64decode(raw), "mime_type": mime}
             except Exception:
                 continue
     return None
+
+
+def _openai_content(prompt: str, images: Optional[List[Dict[str, Any]]] = None) -> Any:
+    if not images:
+        return prompt
+    content: List[Dict[str, Any]] = [{"type": "text", "text": prompt}]
+    for image in images:
+        mime = image.get("mime_type") or image.get("mimeType") or "image/jpeg"
+        data = image.get("data") or ""
+        if not data:
+            continue
+        content.append(
+            {
+                "type": "image_url",
+                "image_url": {"url": f"data:{mime};base64,{data}"},
+            }
+        )
+    return content
 
 
 class AIProvider:
@@ -91,6 +152,7 @@ class AIProvider:
     capabilities: frozenset = frozenset()
     api_key: Optional[str] = None
     model: Optional[str] = None
+    image_model: Optional[str] = None
 
     def supports_task(self, task_name: str) -> bool:
         task = TASK_REGISTRY.get(task_name)
@@ -101,10 +163,18 @@ class AIProvider:
     def is_available(self) -> bool:
         return bool(self.api_key)
 
-    def generate_text(self, prompt: str) -> Tuple[str, Optional[Dict[str, int]]]:
+    def generate_text(
+        self,
+        prompt: str,
+        images: Optional[List[Dict[str, Any]]] = None,
+    ) -> Tuple[str, Optional[Dict[str, int]]]:
         raise NotImplementedError
 
-    def generate_image(self, prompt: str, size: Optional[str] = None) -> Tuple[Any, Optional[Dict[str, int]]]:
+    def generate_image(
+        self,
+        prompt: str,
+        size: Optional[str] = None,
+    ) -> Tuple[Any, Optional[Dict[str, int]]]:
         raise NotImplementedError
 
 
@@ -113,22 +183,46 @@ class GeminiProvider(AIProvider):
     priority = 10
     capabilities = frozenset({"text", "vision", "image"})
 
-    def __init__(self, api_key: str, model: Optional[str]):
+    def __init__(self, api_key: str, model: Optional[str], image_model: Optional[str] = None):
         self.api_key = api_key
         self.model = model
+        self.image_model = image_model or "gemini-nano-banana-3"
 
-    def generate_text(self, prompt: str) -> Tuple[str, Optional[Dict[str, int]]]:
+    def generate_text(
+        self,
+        prompt: str,
+        images: Optional[List[Dict[str, Any]]] = None,
+    ) -> Tuple[str, Optional[Dict[str, int]]]:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent"
+        parts: List[Dict[str, Any]] = [{"text": prompt}]
+        for image in images or []:
+            data = image.get("data")
+            if not data:
+                continue
+            parts.append(
+                {
+                    "inlineData": {
+                        "mimeType": image.get("mime_type") or image.get("mimeType") or "image/jpeg",
+                        "data": data,
+                    }
+                }
+            )
         resp = _post(
             url,
             {"x-goog-api-key": self.api_key},
-            {"contents": [{"parts": [{"text": prompt}]}]},
+            {
+                "contents": [{"role": "user", "parts": parts}],
+                "generationConfig": {
+                    "temperature": 0.55,
+                    "maxOutputTokens": MAX_OUTPUT_TOKENS,
+                },
+            },
         )
         data = resp.json()
         text_parts: list = []
         for candidate in data.get("candidates") or []:
             for part in (candidate.get("content") or {}).get("parts") or []:
-                if part.get("text"):
+                if part.get("text") and not part.get("thought"):
                     text_parts.append(part["text"])
         text = "".join(text_parts).strip()
         if not text:
@@ -136,17 +230,32 @@ class GeminiProvider(AIProvider):
         usage = data.get("usageMetadata") or {}
         return text, {"tokens": int(usage.get("totalTokenCount") or 0)}
 
-    def generate_image(self, prompt: str, size: Optional[str] = None) -> Tuple[Any, Optional[Dict[str, int]]]:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateImage"
-        payload: Dict[str, Any] = {"prompt": prompt}
+    def generate_image(
+        self,
+        prompt: str,
+        size: Optional[str] = None,
+    ) -> Tuple[Any, Optional[Dict[str, int]]]:
+        model = self.image_model or self.model
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        generation_config: Dict[str, Any] = {"responseModalities": ["IMAGE"]}
         if size:
-            payload["imageConfig"] = {"aspect_ratio": size}
-        resp = _post(url, {"x-goog-api-key": self.api_key}, payload)
+            generation_config["imageConfig"] = {"aspectRatio": size}
+        payload: Dict[str, Any] = {
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": generation_config,
+        }
+        resp = _post(
+            url,
+            {"x-goog-api-key": self.api_key},
+            payload,
+            timeout=IMAGE_TIMEOUT,
+        )
         data = resp.json()
         image = extract_image_payload(data)
         if image is None:
             raise ProviderUnavailable("gemini returned no image payload")
-        return image, {"tokens": 0}
+        usage = data.get("usageMetadata") or {}
+        return image, {"tokens": int(usage.get("totalTokenCount") or 0)}
 
 
 class GroqProvider(AIProvider):
@@ -158,13 +267,18 @@ class GroqProvider(AIProvider):
         self.api_key = api_key
         self.model = model
 
-    def generate_text(self, prompt: str) -> Tuple[str, Optional[Dict[str, int]]]:
+    def generate_text(
+        self,
+        prompt: str,
+        images: Optional[List[Dict[str, Any]]] = None,
+    ) -> Tuple[str, Optional[Dict[str, int]]]:
         url = "https://api.groq.com/openai/v1/chat/completions"
-        resp = _post(
-            url,
-            {"Authorization": f"Bearer {self.api_key}"},
-            {"model": self.model, "messages": [{"role": "user", "content": prompt}]},
-        )
+        payload: Dict[str, Any] = {
+            "model": self.model,
+            "messages": [{"role": "user", "content": _openai_content(prompt, images)}],
+            "max_tokens": min(MAX_OUTPUT_TOKENS, 2048),
+        }
+        resp = _post(url, {"Authorization": f"Bearer {self.api_key}"}, payload)
         data = resp.json()
         choice = (data.get("choices") or [{}])[0]
         content = (choice.get("message") or {}).get("content") or ""
@@ -183,13 +297,18 @@ class OpenRouterProvider(AIProvider):
         self.api_key = api_key
         self.model = model
 
-    def generate_text(self, prompt: str) -> Tuple[str, Optional[Dict[str, int]]]:
+    def generate_text(
+        self,
+        prompt: str,
+        images: Optional[List[Dict[str, Any]]] = None,
+    ) -> Tuple[str, Optional[Dict[str, int]]]:
         url = "https://openrouter.ai/api/v1/chat/completions"
-        resp = _post(
-            url,
-            {"Authorization": f"Bearer {self.api_key}"},
-            {"model": self.model, "messages": [{"role": "user", "content": prompt}]},
-        )
+        payload: Dict[str, Any] = {
+            "model": self.model,
+            "messages": [{"role": "user", "content": _openai_content(prompt, images)}],
+            "max_tokens": min(MAX_OUTPUT_TOKENS, 1800),
+        }
+        resp = _post(url, {"Authorization": f"Bearer {self.api_key}"}, payload)
         data = resp.json()
         choice = (data.get("choices") or [{}])[0]
         content = (choice.get("message") or {}).get("content") or ""
@@ -204,37 +323,74 @@ class CloudflareProvider(AIProvider):
     priority = 40
     capabilities = frozenset({"text"})
 
-    def __init__(self, api_key: str, model: Optional[str]):
+    def __init__(
+        self,
+        api_key: str,
+        model: Optional[str],
+        account_id: Optional[str] = None,
+    ):
         self.api_key = api_key
         self.model = model
+        self.account_id = account_id
 
-    def generate_text(self, prompt: str) -> Tuple[str, Optional[Dict[str, int]]]:
-        url = f"https://api.cloudflare.com/client/v4/workers-ai/{self.model}"
-        resp = _post(
-            url,
-            {"Authorization": f"Bearer {self.api_key}"},
-            {"input": prompt},
-        )
+    def is_available(self) -> bool:
+        return bool(self.api_key and self.account_id)
+
+    def generate_text(
+        self,
+        prompt: str,
+        images: Optional[List[Dict[str, Any]]] = None,
+    ) -> Tuple[str, Optional[Dict[str, int]]]:
+        if not self.account_id:
+            raise ProviderUnavailable("CLOUDFLARE_ACCOUNT_ID is not configured")
+        url = f"https://api.cloudflare.com/client/v4/accounts/{self.account_id}/ai/run/{self.model}"
+        payload: Dict[str, Any] = {
+            "messages": [{"role": "user", "content": _openai_content(prompt, images)}],
+            "max_tokens": min(MAX_OUTPUT_TOKENS, 2048),
+        }
+        resp = _post(url, {"Authorization": f"Bearer {self.api_key}"}, payload)
         data = resp.json()
-        parts: list = []
-        for item in data.get("result") or []:
-            if isinstance(item, dict) and isinstance(item.get("output"), str):
-                parts.append(item["output"])
-        text = " ".join(parts).strip()
-        if not text:
+        result = data.get("result")
+        text = ""
+        if isinstance(result, dict):
+            if isinstance(result.get("response"), str):
+                text = result["response"]
+            elif isinstance(result.get("response"), dict):
+                choices = result["response"].get("choices") or []
+                if choices:
+                    text = (choices[0].get("message") or {}).get("content") or ""
+        elif isinstance(result, list):
+            parts: list = []
+            for item in result:
+                if isinstance(item, dict) and isinstance(item.get("output"), str):
+                    parts.append(item["output"])
+            text = " ".join(parts)
+        if not text.strip():
             raise ProviderUnavailable("cloudflare returned an empty text response")
-        return text, {"tokens": 0}
+        return text.strip(), {"tokens": 0}
 
 
 def create_providers(resolved: Dict[str, Any]) -> list:
     instances: list = []
     for name, config in resolved.items():
         if name == "gemini":
-            instances.append(GeminiProvider(config.api_key, config.model))
+            instances.append(
+                GeminiProvider(
+                    config.api_key,
+                    config.model,
+                    getattr(config, "image_model", None),
+                )
+            )
         elif name == "groq":
             instances.append(GroqProvider(config.api_key, config.model))
         elif name == "openrouter":
             instances.append(OpenRouterProvider(config.api_key, config.model))
         elif name == "cloudflare":
-            instances.append(CloudflareProvider(config.api_key, config.model))
+            instances.append(
+                CloudflareProvider(
+                    config.api_key,
+                    config.model,
+                    getattr(config, "account_id", None),
+                )
+            )
     return instances
