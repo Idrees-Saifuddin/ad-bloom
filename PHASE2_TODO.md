@@ -219,9 +219,25 @@ Add the empty names to both `.env.example` files. Add `*.db` to `.gitignore`. Ad
 - Save as **draft** by default. Do not store or log the key. Check the [API docs](https://developers.forem.com/api/v1).
 
 ## 10. Deploy on cPanel
-**Check your plan first.** You need root or WHM access (a VPS), with at least 4 GB RAM. One image needed about 1–1.3 GB in testing and a long-running server reached about 2.2 GB. Ordinary shared cPanel hosting is not suitable: the backend is a long-running ASGI app, which cPanel's "Setup Python App" does not run directly.
+**The live site already runs on your cPanel server** (cPanel 134, Apache 2.4, MariaDB 10.11): Apache serves the frontend files and passes API requests to the backend. So you are **updating** a working setup, not building a new one.
 
-The current live site already answers through Apache and uvicorn. Before changing anything, find its existing service and proxy settings, and back them up.
+Before the event, ask whoever deployed it, and write the answers here:
+
+| Question | Answer |
+|---|---|
+| Which folder holds the frontend files? | |
+| Which folder holds the backend code and its `.env`? | |
+| How is the backend started and restarted? | |
+| Who can log in to Terminal/SSH, and who has root or WHM? | |
+
+To find out yourself, open cPanel → Terminal and run:
+```bash
+ps aux | grep [u]vicorn                  # is it visible, and which user runs it?
+ls -l /proc/$(pgrep -f uvicorn | head -1)/cwd     # its folder
+crontab -l                               # started by cron?
+systemctl list-units | grep -i bloom     # started as a service?
+```
+If nothing shows, it runs under another user or root: ask that person. **Back up both folders before changing anything.** Skip steps 10.3 and 10.4 if the backend is already running and connected; use 10.5.
 
 Replace `USER` (cPanel user) and `DOMAIN` below.
 
@@ -245,7 +261,7 @@ DATABASE_URL=mysql+pymysql://USER_dbuser:PASSWORD@localhost/USER_adbloom?charset
 ```
 If the password has symbols such as `@` or `#`, URL-encode them.
 
-### 10.3 Backend
+### 10.3 Backend (first-time setup only)
 cPanel → Terminal (or SSH), as the cPanel user:
 ```bash
 git clone https://github.com/Idrees-Saifuddin/ad-bloom.git ~/adbloom
@@ -282,7 +298,7 @@ curl http://127.0.0.1:7860/health        # expect {"status":"ok"}
 journalctl -u adbloom -n 50              # errors appear here
 ```
 
-### 10.4 Connect Apache to the backend (as root)
+### 10.4 Connect Apache to the backend (first-time setup only, needs root)
 Create `/etc/apache2/conf.d/userdata/ssl/2_4/USER/DOMAIN/adbloom.conf`:
 ```apache
 ProxyPreserveHost On
@@ -303,7 +319,7 @@ If proxying fails, enable `mod_proxy` and `mod_proxy_http` in WHM → EasyApache
 ```bash
 cd ~/adbloom && git pull
 cd backend && uv pip install --python venv/bin/python -r requirements.txt
-sudo systemctl restart adbloom
+sudo systemctl restart adbloom    # or the restart method you noted above
 ```
 Then rebuild and upload the frontend if it changed.
 
@@ -325,7 +341,7 @@ Then rebuild and upload the frontend if it changed.
 ## 12. Before the clock starts (only if the rules allow)
 - [ ] All API keys tested
 - [ ] Google Client ID created
-- [ ] Server has 4 GB RAM and root access; MySQL database created
+- [ ] Table in section 10 filled in; MySQL database created
 - [ ] Everyone can run the project (section 1)
 
 ## 13. Open questions
