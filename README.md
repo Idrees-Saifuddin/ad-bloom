@@ -48,7 +48,8 @@ Configuration is documented in the sample env files:
 | `backend/.env.example` | `GEMINI_IMAGE_MODEL` | Optional Gemini image model (default `gemini-nano-banana-3`; needs image quota) |
 | `backend/.env.example` | `GROQ_API_KEY`, `GROQ_MODEL` | Optional fast Groq fallback (default `openai/gpt-oss-20b`) |
 | `backend/.env.example` | `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | Optional OpenRouter fallback (default `google/gemini-3.5-flash-lite`) |
-| `backend/.env.example` | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_WORKERS_MODEL` | Optional Cloudflare Workers AI (requires both token and account ID) |
+| `backend/.env.example` | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_TEXT_MODEL`, `CLOUDFLARE_IMAGE_MODEL` | Optional Cloudflare Workers AI (requires both token and account ID) |
+| `backend/.env.example` | `<KEY>_2`, `<KEY>_3`, … | Backup keys, used in order when an earlier one runs out of quota |
 | `backend/.env.example` | `AI_PROVIDER_TIMEOUT`, `AI_IMAGE_TIMEOUT`, `AI_MAX_OUTPUT_TOKENS` | Provider request limits (defaults 15s, 60s, 2048) |
 | `backend/.env.example` | `U2NET_HOME`, `REMBG_MODEL` | rembg cache path and model override (default `u2netp`) |
 | `backend/.env.example` | `CORS_ORIGINS`, `CORS_ORIGIN_REGEX` | Browser origin allow list for local/HF Spaces frontends |

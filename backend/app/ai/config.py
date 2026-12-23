@@ -2,6 +2,8 @@ import os
 from dataclasses import dataclass
 from typing import Dict, Optional, Tuple
 
+from .keys import credentials
+
 
 @dataclass(frozen=True)
 class TaskSpec:
@@ -88,7 +90,7 @@ PROVIDER_SPECS: list = [
     ProviderSpec(
         "cloudflare",
         "CLOUDFLARE_API_TOKEN",
-        "CLOUDFLARE_WORKERS_MODEL",
+        "CLOUDFLARE_TEXT_MODEL",
         "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
         frozenset({"text"}),
         40,
@@ -111,24 +113,25 @@ class ProviderConfig:
 
 
 def resolve_providers() -> Dict[str, ProviderConfig]:
+    """One entry per credential: "gemini", then "gemini#2", "gemini#3", ..."""
     resolved: Dict[str, ProviderConfig] = {}
     for spec in PROVIDER_SPECS:
-        api_key = os.getenv(spec.api_key_env) if spec.api_key_env else None
         model_env = os.getenv(spec.model_env) if spec.model_env else None
         model = model_env or spec.default_model
         image_model = None
         if spec.image_model_env:
             image_model = os.getenv(spec.image_model_env) or spec.default_image_model
-        account_id = os.getenv("CLOUDFLARE_ACCOUNT_ID") if "CLOUDFLARE_ACCOUNT_ID" in spec.extra_envs else None
-        available = bool(api_key) and all(os.getenv(env_name) for env_name in spec.extra_envs)
-        resolved[spec.name] = ProviderConfig(
-            name=spec.name,
-            api_key=api_key,
-            model=model,
-            capabilities=spec.capabilities,
-            priority=spec.priority,
-            available=available,
-            image_model=image_model,
-            account_id=account_id,
-        )
+        sets = credentials(spec.api_key_env, *spec.extra_envs)
+        for number, values in enumerate(sets or [()], start=1):
+            name = spec.name if number == 1 else f"{spec.name}#{number}"
+            resolved[name] = ProviderConfig(
+                name=name,
+                api_key=values[0] if values else os.getenv(spec.api_key_env),
+                model=model,
+                capabilities=spec.capabilities,
+                priority=spec.priority,
+                available=bool(values),
+                image_model=image_model,
+                account_id=values[1] if len(values) > 1 else None,
+            )
     return resolved
