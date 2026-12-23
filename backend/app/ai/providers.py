@@ -353,7 +353,9 @@ class CloudflareProvider(AIProvider):
         result = data.get("result")
         text = ""
         if isinstance(result, dict):
-            if isinstance(result.get("response"), str):
+            if result.get("choices"):  # chat models answer in the OpenAI shape
+                text = (result["choices"][0].get("message") or {}).get("content") or ""
+            elif isinstance(result.get("response"), str):
                 text = result["response"]
             elif isinstance(result.get("response"), dict):
                 choices = result["response"].get("choices") or []

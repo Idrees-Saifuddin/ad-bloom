@@ -89,7 +89,7 @@ PROVIDER_SPECS: list = [
         "cloudflare",
         "CLOUDFLARE_API_TOKEN",
         "CLOUDFLARE_WORKERS_MODEL",
-        "@cf/aiproxy/gemini-3.5-flash-lite",
+        "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
         frozenset({"text"}),
         40,
         optional=True,

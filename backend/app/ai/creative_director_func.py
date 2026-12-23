@@ -270,15 +270,15 @@ def _determine_headline(
         type_key = product_type.split()[0] if product_type.split() else "PRODUCT"
         return f"{brand.upper()} {type_descriptors.get(type_key, 'ESSENTIAL')}"
     elif brand:
-        return brand.upper()[:6]
+        return " ".join(brand.upper().split()[:6])
     elif product_type:
-        return type_descriptors.get(product_type.split()[0] if product_type.split() else "PRODUCT", "ESSENTIAL")[:6]
+        return type_descriptors.get(product_type.split()[0] if product_type.split() else "PRODUCT", "ESSENTIAL")
     else:
         # Fallback: use product features if available
         if product_analysis.key_features:
             feature = product_analysis.key_features[0]
-            return feature.upper()[:6]
-        return "DISCOVER MORE"[:6]
+            return " ".join(feature.upper().split()[:6])  # 6 words, not characters
+        return "DISCOVER MORE"
 
 
 def _determine_cta(style: str, pricing_available: bool) -> str:

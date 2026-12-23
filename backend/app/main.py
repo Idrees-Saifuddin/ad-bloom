@@ -84,7 +84,7 @@ OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 JOBS: Dict[str, Dict[str, Any]] = {}
-JOBS_LOCK = threading.Lock()
+JOBS_LOCK = threading.RLock()  # cleanup re-enters it via _prune_finished_jobs
 VARIATION_JOBS: Dict[str, Dict[str, Any]] = {}
 VARIATION_JOBS_LOCK = threading.Lock()
 
@@ -97,6 +97,7 @@ MAX_UPLOAD_MB = float(os.getenv("MAX_UPLOAD_MB", "10"))
 MAX_UPLOAD_BYTES = int(MAX_UPLOAD_MB * 1024 * 1024)
 JOB_TTL_SECONDS = int(float(os.getenv("JOB_TTL_SECONDS", "86400")))
 MAX_JOBS = int(os.getenv("MAX_JOBS", "200"))
+MAX_VARIATION_JOBS = int(os.getenv("MAX_VARIATION_JOBS", "50"))
 
 ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/jpg", "image/png", "image/webp"}
 LANGUAGES = {"en", "ur", "bilingual"}
@@ -445,7 +446,7 @@ def _cleanup_expired_jobs() -> None:
             sorted_variations = sorted(
                 VARIATION_JOBS.items(), key=lambda item: item[1].get("created_at", 0),
             )
-            for _, vid in sorted_variations[: len(VARIATION_JOBS) - MAX_VARIATION_JOBS]:
+            for vid, _ in sorted_variations[: len(VARIATION_JOBS) - MAX_VARIATION_JOBS]:
                 VARIATION_JOBS.pop(vid, None)
     for job_id in expired:
         for path in OUTPUT_DIR.glob(f"{job_id}*"):

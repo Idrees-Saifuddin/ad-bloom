@@ -131,8 +131,9 @@ def test_usage_tracking_and_cost():
 
 
 def test_resolve_providers_reads_env(monkeypatch):
-    import os
-
+    # A developer's real .env is loaded by other tests; keep it out of this one.
+    for name in ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "GEMINI_MODEL", "GEMINI_IMAGE_MODEL"):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("GEMINI_API_KEY", "k")
     monkeypatch.setenv("GROQ_API_KEY", "k")
     resolved = resolve_providers()
