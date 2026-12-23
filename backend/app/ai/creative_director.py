@@ -68,6 +68,21 @@ class ProductAnalysis(BaseModel):
     def coerce_list_fields(cls, v: Any) -> Any:
         return _coerce_str_list(v)
 
+    @field_validator(
+        "product_type",
+        "brand",
+        "shape_characteristics",
+        "target_audience_guess",
+        "product_subcategory",
+        mode="before",
+    )
+    @classmethod
+    def coerce_text_fields(cls, v: Any) -> Any:
+        # AI output is loosely typed and may send a list where one string is expected
+        if isinstance(v, (list, tuple)):
+            return ", ".join(str(x).strip() for x in v if str(x).strip()) or None
+        return v
+
     @field_validator("main_colors", mode="after")
     @classmethod
     def normalize_colors(cls, v: Optional[List[str]]) -> Optional[List[str]]:

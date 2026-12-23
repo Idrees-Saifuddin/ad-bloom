@@ -374,7 +374,9 @@ class CloudflareProvider(AIProvider):
 
 def create_providers(resolved: Dict[str, Any]) -> list:
     instances: list = []
-    for name, config in resolved.items():
+    for key, config in resolved.items():
+        name = key.split("#")[0]
+        before = len(instances)
         if name == "gemini":
             instances.append(
                 GeminiProvider(
@@ -395,4 +397,6 @@ def create_providers(resolved: Dict[str, Any]) -> list:
                     getattr(config, "account_id", None),
                 )
             )
+        if len(instances) > before:
+            instances[-1].name = key  # separate name, so each key has its own cooldown
     return instances

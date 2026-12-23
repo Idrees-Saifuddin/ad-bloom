@@ -8,6 +8,7 @@ from typing import List, Optional
 import requests
 from PIL import Image, ImageDraw, ImageOps
 
+from .ai.keys import credentials, post_with_keys
 from .templates import _font
 
 logger = logging.getLogger("ad_bloom")
@@ -84,9 +85,8 @@ def make_studio_photo(
     brand: str = "",
 ) -> Optional[Image.Image]:
     """Return the finished product ad at width x height, or None if the model is unavailable."""
-    account = os.getenv("CLOUDFLARE_ACCOUNT_ID")
-    token = os.getenv("CLOUDFLARE_API_TOKEN")
-    if not account or not token:
+    creds = credentials("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID")
+    if not creds:
         return None
     model = os.getenv("CLOUDFLARE_EDIT_MODEL", "@cf/black-forest-labs/flux-2-klein-9b")
 
@@ -131,17 +131,23 @@ def make_studio_photo(
             references[f"input_image_{index}"] = (f"{index}.jpg", buffer.getvalue(), "image/jpeg")
 
         scale = min(1.0, 1024 / max(width, photo_height))
-        response = requests.post(
-            f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/{model}",
-            headers={"Authorization": f"Bearer {token}"},
-            data={
-                "prompt": prompt,
-                "width": str(int(width * scale) // 16 * 16),
-                "height": str(int(photo_height * scale) // 16 * 16),
-            },
-            files=references,
-            timeout=180,
+        response = post_with_keys(
+            "cloudflare_studio",
+            creds,
+            lambda token, account: requests.post(
+                f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/{model}",
+                headers={"Authorization": f"Bearer {token}"},
+                data={
+                    "prompt": prompt,
+                    "width": str(int(width * scale) // 16 * 16),
+                    "height": str(int(photo_height * scale) // 16 * 16),
+                },
+                files=references,
+                timeout=180,
+            ),
         )
+        if response is None:  # every key is resting after running out of quota
+            return None
         response.raise_for_status()
         data = base64.b64decode(response.json()["result"]["image"])
         photo = Image.open(io.BytesIO(data)).convert("RGBA")

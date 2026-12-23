@@ -13,6 +13,7 @@ from PIL import Image, ImageDraw
 from pydantic import BaseModel, Field
 from typing import Literal
 
+from .ai.keys import credentials, post_with_keys
 from .templates import normalize_template_key
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
@@ -38,10 +39,8 @@ class AdCopySchema(BaseModel):
         "center_grounded"
     )
 
-CLOUDFLARE_API_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
-CLOUDFLARE_ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
 CLOUDFLARE_IMAGE_MODEL = os.getenv(
-    "CLOUDFLARE_WORKERS_MODEL",
+    "CLOUDFLARE_IMAGE_MODEL",
     "@cf/black-forest-labs/flux-1-schnell",
 ).strip()
 CLOUDFLARE_IMAGE_TIMEOUT = 60
@@ -396,35 +395,28 @@ def _decode_cloudflare_image(response: requests.Response) -> Optional[Image.Imag
 
 
 def _cloudflare_background_image(prompt: str) -> Optional[Image.Image]:
-    if not CLOUDFLARE_API_TOKEN or not CLOUDFLARE_ACCOUNT_ID:
-        return None
-
-    url = (
-        f"https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}"
-        f"/ai/run/{CLOUDFLARE_IMAGE_MODEL}"
-    )
-    headers = {"Authorization": f"Bearer {CLOUDFLARE_API_TOKEN}"}
-    payload: Dict[str, Any] = {
-        "prompt": prompt,
-        "num_steps": 4,
-    }
-    try:
+    def send(token: str, account: str) -> requests.Response:
+        url = f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/{CLOUDFLARE_IMAGE_MODEL}"
+        headers = {"Authorization": f"Bearer {token}"}
         response = requests.post(
             url,
             headers=headers,
-            json=payload,
+            json={"prompt": prompt, "num_steps": 4},
             timeout=CLOUDFLARE_IMAGE_TIMEOUT,
         )
         if response.status_code == 400 and "num_steps" in response.text.lower():
             logger.warning("Cloudflare rejected num_steps; retrying with prompt only")
-            response = requests.post(
-                url,
-                headers=headers,
-                json={"prompt": prompt},
-                timeout=CLOUDFLARE_IMAGE_TIMEOUT,
-            )
+            response = requests.post(url, headers=headers, json={"prompt": prompt}, timeout=CLOUDFLARE_IMAGE_TIMEOUT)
+        return response
+
+    try:
+        response = post_with_keys(
+            "cloudflare_image", credentials("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"), send
+        )
     except Exception as exc:
         logger.warning("Cloudflare Workers AI image request failed: %s", exc)
+        return None
+    if response is None:
         return None
 
     if response.status_code != 200:
@@ -551,10 +543,9 @@ def generate_background_image_with_warnings(
 ) -> Tuple[Image.Image, str, List[str]]:
     clean_prompt = " ".join(str(prompt or "").split())
     if clean_prompt:
-        if CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID:
-            image = _cloudflare_background_image(clean_prompt)
-            if image is not None:
-                return image, "cloudflare_flux", []
+        image = _cloudflare_background_image(clean_prompt)
+        if image is not None:
+            return image, "cloudflare_flux", []
         try:
             image = _pollinations_background_image(clean_prompt, width, height)
             if image is not None:
