@@ -228,6 +228,10 @@ Add the empty names to both `.env.example` files. Add `*.db` to `.gitignore`. Ad
 - `https://ad-bloom.amafhhsolz.com/backend/.env`
 - `https://ad-bloom.amafhhsolz.com/.git/config`
 
+The same files are reachable through the main domain (`https://amafhhsolz.com/ad-bloom.amafhhsolz.com/...`), so check those addresses there too.
+
+**Recommended: move the backend and `.env` out of `public_html`**, for example to `~/adbloom/backend` (section 10.3). Apache passes requests to a local port, so the backend does not need to be in a web folder, and a changed server rule then cannot expose your keys. Keep only the built frontend in `public_html`. Run `chmod 600 .env`. Point the start method at the new folder, test, then remove the old copy.
+
 **Still to find out:** how the backend is started and restarted. Write it here: ______
 
 To find out yourself, open cPanel → Terminal and run:
