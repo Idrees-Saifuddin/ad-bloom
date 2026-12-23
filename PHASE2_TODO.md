@@ -221,25 +221,26 @@ Add the empty names to both `.env.example` files. Add `*.db` to `.gitignore`. Ad
 ## 10. Deploy on cPanel
 **The live site already runs on your cPanel server** (cPanel 134, Apache 2.4, MariaDB 10.11): Apache serves the frontend files and passes API requests to the backend. So you are **updating** a working setup, not building a new one.
 
-Before the event, ask whoever deployed it, and write the answers here:
+**Location:** everything is under `~/public_html/ad-bloom.amafhhsolz.com` (subdomain `ad-bloom.amafhhsolz.com`), and the team has full access.
 
-| Question | Answer |
-|---|---|
-| Which folder holds the frontend files? | |
-| Which folder holds the backend code and its `.env`? | |
-| How is the backend started and restarted? | |
-| Who can log in to Terminal/SSH, and who has root or WHM? | |
+**Keep private files private.** Because the code is inside `public_html`, the web server must block `.env`, `.git` and `backend/`. These returned 403 when last checked. Do not delete or overwrite the `.htaccess` or server rule that does this. After every deploy, open these in a browser; each must show "Forbidden" or "Not Found", never file contents:
+- `https://ad-bloom.amafhhsolz.com/.env`
+- `https://ad-bloom.amafhhsolz.com/backend/.env`
+- `https://ad-bloom.amafhhsolz.com/.git/config`
+
+**Still to find out:** how the backend is started and restarted. Write it here: ______
 
 To find out yourself, open cPanel → Terminal and run:
 ```bash
 ps aux | grep [u]vicorn                  # is it visible, and which user runs it?
 ls -l /proc/$(pgrep -f uvicorn | head -1)/cwd     # its folder
+ls -a ~/public_html/ad-bloom.amafhhsolz.com        # what is there now
 crontab -l                               # started by cron?
 systemctl list-units | grep -i bloom     # started as a service?
 ```
 If nothing shows, it runs under another user or root: ask that person. **Back up both folders before changing anything.** Skip steps 10.3 and 10.4 if the backend is already running and connected; use 10.5.
 
-Replace `USER` (cPanel user) and `DOMAIN` below.
+Replace `USER` with your cPanel user. `DOMAIN` is `ad-bloom.amafhhsolz.com`.
 
 ### 10.1 Frontend (plain files, no Node on the server)
 In `frontend/next.config.ts` replace the config with:
@@ -252,7 +253,7 @@ cd frontend
 NEXT_PUBLIC_API_URL=https://DOMAIN NEXT_PUBLIC_GOOGLE_CLIENT_ID=your-id npm run build
 cd out && zip -r ../site.zip .
 ```
-cPanel → File Manager → `public_html` (or the domain's folder) → upload `site.zip` → Extract. Keep a copy of the old files. After any change to a `NEXT_PUBLIC_` value, build and upload again.
+cPanel → File Manager → `public_html/ad-bloom.amafhhsolz.com` → upload `site.zip` → Extract. Keep a copy of the old files. After any change to a `NEXT_PUBLIC_` value, build and upload again.
 
 ### 10.2 Database
 cPanel → MySQL Databases: create a database, create a user, "Add User To Database" with all privileges. Then in the server's `.env`:
@@ -325,6 +326,7 @@ Then rebuild and upload the frontend if it changed.
 
 ### 10.6 Check the live site
 - [ ] `https://DOMAIN/health` shows ok
+- [ ] The three private addresses in section 10 are still blocked
 - [ ] One single ad and one set of 3 variations
 - [ ] One text post with cover
 - [ ] Login and history on a phone
@@ -341,7 +343,7 @@ Then rebuild and upload the frontend if it changed.
 ## 12. Before the clock starts (only if the rules allow)
 - [ ] All API keys tested
 - [ ] Google Client ID created
-- [ ] Table in section 10 filled in; MySQL database created
+- [ ] Restart method written in section 10; MySQL database created
 - [ ] Everyone can run the project (section 1)
 
 ## 13. Open questions
