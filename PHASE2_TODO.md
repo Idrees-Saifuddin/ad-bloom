@@ -1,11 +1,11 @@
 # Ad Bloom: Phase 2 TODO
 
-Written 23 December 2026. Hand one task at a time to a coding assistant (Copilot, opencode, etc.).
+Hand one task at a time to a coding assistant (Copilot, opencode, etc.).
 
-## Where the project stands (23 December 2026)
+## Where the project stands
 - **Works, tested in a browser:** single ad, Urdu copy, 3 variations, exports. Analyze and regenerate tested through the API.
 - **`main`:** has the fix for the HTTP 500 on Generate.
-- **`idrees/fix-main`:** also has multi-key rotation and a creative director crash fix. Not yet in `main` (Task 0).
+- **This branch (`plan/phase2`):** also has multi-key rotation and a creative director crash fix. Not yet in `main` (Task 0).
 - **Live site** (<https://ad-bloom.amafhhsolz.com/>): works, but does not match GitHub `main` as it was before the 500 fix. Confirm which code is deployed before redeploying.
 
 ### Known issues
@@ -51,7 +51,7 @@ Paste this, with the task number:
 | Later | Video and animation | |
 
 ## Task 0: Get `main` ready
-- Merge `idrees/fix-main` into `main` (fast-forward). It holds multi-key rotation and a crash fix.
+- Open a pull request to bring multi-key rotation and the crash fix into `main`, after the team agrees.
 - Add `pytest` to a new `backend/requirements-dev.txt`, and a GitHub Actions workflow running the three checks above.
 - Remove `backend/app/main.py.bak`, `session-ses_d761.md` and `graphify-out/` after the team agrees.
 - **Done when:** a new clone passes all checks.
@@ -128,7 +128,7 @@ Never ask for a user's social media password. Use "Connect account" (OAuth). Enc
 - Resumes are sensitive: private storage, a delete button, and check each AI provider's data policy before sending them, especially on free plans.
 
 ## Getting API keys
-Add extra keys as `NAME_2`, `NAME_3` in `backend/.env` (needs Task 0). Use keys your team members own.
+Add extra keys as `NAME_2`, `NAME_3` in `backend/.env` (supported on this branch). Use keys your team members own.
 
 | Provider | Get the key | Setting | Use here | Free allowance |
 |---|---|---|---|---|
