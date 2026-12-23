@@ -3,6 +3,15 @@
 For Ad Bloom and any later subdomain. The server runs cPanel with Apache and MariaDB.
 `USER` means your cPanel username. Run commands in cPanel → Terminal unless a step says **root** (SSH or WHM → Terminal).
 
+## Quick deploy: how Ad Bloom is deployed now
+1. Pull `main` into `public_html/ad-bloom.amafhhsolz.com` (it creates an `ad-bloom` folder the first time).
+2. Move all files, including hidden ones, from `ad-bloom/` to the subdomain folder, then remove the empty `ad-bloom` folder. Do not overwrite your `.env`, `.htaccess` or `.well-known`.
+3. Restart the backend, or it keeps running the old code (see Part 1 to find how).
+4. If the website changed, do Part 6: pulling code does not rebuild the pages.
+5. Do the checks in Part 8.
+
+The parts below are a safer layout, optional for Ad Bloom and recommended for new subdomains.
+
 ## The layout to use
 ```
 /home/USER/apps/APP/                          code, .env, venv   (NOT on the web)
