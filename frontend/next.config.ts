@@ -1,6 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // STATIC_EXPORT=1 npm run build writes plain files to out/ (for cPanel hosting)
+  ...(process.env.STATIC_EXPORT === "1" && { output: "export" as const }),
   images: {
     remotePatterns: [
       {
